@@ -1,0 +1,354 @@
+// Ported from https://github.com/bits-and-blooms/bitset at ec8b6c0.
+// Copyright (c) 2014 the bitset authors. BSD license, see LICENSE-go-bitset.
+//
+// Each test names the Go tests it comes from. Go ignores a range whose start is past its end, and
+// ours traps, so that case is left out.
+namespace bloodset.go_tests
+
+@derive(Copy)
+struct Stop {}
+
+priv fn of(len: u64, ones: Vec<u64>) -> bloodset.BitSet {
+    let b = bloodset.BitSet.new(len)
+    for i in ones { let _ = b.set(i) }
+    b
+}
+
+/// The set bits, found by calling `next_set` repeatedly.
+priv fn walk(b: bloodset.BitSet) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let at = b.next_set(0)
+    while at is .Some(i) {
+        out.push(i)
+        at = b.next_set(i + 1)
+    }
+    out
+}
+
+/// The set bits, from `for_each_set`.
+priv fn each(b: bloodset.BitSet) -> Vec<u64> {
+    let out: Vec<u64> = []
+    b.for_each_set { i => out.push(i) }
+    out
+}
+
+/// `a` has 100 bits, the odd ones set. `b` has 200: every bit from 100 to 199, plus the even bits below 100,
+/// plus the odd ones too when `overlap` is set.
+priv fn pair(overlap: bool) -> (bloodset.BitSet, bloodset.BitSet) {
+    let a = bloodset.BitSet.new(100)
+    let b = bloodset.BitSet.new(200)
+    b.set_range(100, 200)
+    for half in 0..50 {
+        let _ = a.set(half * 2 + 1)
+        let _ = b.set(half * 2)
+        if overlap { let _ = b.set(half * 2 + 1) }
+    }
+    (a, b)
+}
+
+test "TestBitSetIsClear, TestBitSetAndGet" {
+    let b = bloodset.BitSet.new(1000)
+    for i in 0..1000 { assert !b.get(i) }
+    let _ = b.set(100)
+    assert b.get(100)
+}
+
+test "TestLen, TestLenIsNumberOfBitsNotBytes" {
+    assert bloodset.BitSet.new(1000).len() == 1000
+    let b = bloodset.BitSet.new(0)
+    assert b.len() == 0
+    let _ = b.set(0)
+    assert b.len() == 1
+    let _ = b.set(8)
+    assert b.len() == 9
+    let _ = b.set(1)
+    assert b.len() == 9
+}
+
+test "TestExpand" {
+    let b = bloodset.BitSet.new(0)
+    for i in 0..1000 { assert b.set(i) }
+    assert b.len() == 1000 && b.count_ones() == 1000
+}
+
+test "TestExtendOnBoundary, TestOutOfBoundsClose, TestOutOfBoundsLong" {
+    for (len, i) in [(32u64, 32u64), (65, 66), (64, 64), (64, 1000)] {
+        let b = bloodset.BitSet.new(len)
+        assert b.set(i)
+        assert b.len() == i + 1
+        assert each(b) == [i]
+    }
+}
+
+test "TestTestTooLong, TestClearTooLong" {
+    let b = bloodset.BitSet.new(0)
+    assert !b.get(1) && !b.get(std.u64.MAX)
+    assert !b.clear(1) && !b.clear(std.u64.MAX)
+    assert b.len() == 0
+}
+
+test "TestNextClear" {
+    assert of(1000, [0, 1]).next_clear(0) == .Some(2)
+
+    let b = bloodset.BitSet.new(1000)
+    b.set_range(0, 66)
+    assert b.next_clear(0) == .Some(66)
+
+    let one_word = bloodset.BitSet.new(1000)
+    one_word.set_range(0, 64)
+    let _ = one_word.clear(45)
+    let _ = one_word.clear(52)
+    assert one_word.next_clear(10) == .Some(45)
+
+    let two_words = bloodset.BitSet.new(1000)
+    two_words.set_range(0, 128)
+    let _ = two_words.clear(73)
+    let _ = two_words.clear(99)
+    assert two_words.next_clear(10) == .Some(73)
+    assert two_words.next_clear(72) == .Some(73)
+    assert two_words.next_clear(73) == .Some(73)
+    assert two_words.next_clear(74) == .Some(99)
+
+    for len in [100u64, 128] {
+        let full = bloodset.BitSet.new(len)
+        assert full.next_clear(0) == .Some(0)
+        full.set_range(0, len)
+        assert full.next_clear(0) is .None
+    }
+}
+
+test "TestNextSet, TestNextSetError" {
+    let many: Vec<u64> = [1, 65, 130, 190, 250, 300, 380, 420, 480, 511]
+    assert bloodset.BitSet.new(0).next_set(1) is .None
+    assert of(512, [0]).next_set(0) == .Some(0)
+    assert of(512, [1, 5]).next_set(0) == .Some(1)
+
+    let b = of(512, many)
+    assert b.next_set(100) == .Some(130)
+    assert b.next_set(511) == .Some(511)
+    for i in [130u64, 190, 300, 420, 511] { let _ = b.clear(i) }
+    assert b.next_set(100) == .Some(250)
+    assert b.next_set(511) is .None
+}
+
+test "TestIterate, TestIter" {
+    let near: Vec<u64> = [0, 1, 2, 10, 2000]
+    assert walk(of(10_000, near)) == near
+    let far: Vec<u64> = [0, 3, 5, 6, 63, 64, 65, 127, 128, 1_000_000]
+    assert walk(of(1_000_001, far)) == far
+    assert each(of(1_000_001, far)) == far
+}
+
+test "TestIterEarlyStop" {
+    let got: Vec<u64> = []
+    let stopped = try {
+        of(100, [2, 7, 90]).for_each_set { i =>
+            got.push(i)
+            if got.len() == 2 { fail Stop {} }
+        }?
+        false
+    } catch {
+        Stop {} => true
+    }
+    assert stopped && got == [2, 7]
+}
+
+test "TestIterMatchesAppendTo" {
+    for percent in [0u64, 1, 50, 100] {
+        let b = bloodset.BitSet.new(4096)
+        let want: Vec<u64> = []
+        for i in 0..4096 {
+            if (i * 2_654_435_761 >> 16) % 100 < percent {
+                let _ = b.set(i)
+                want.push(i)
+            }
+        }
+        assert each(b) == want
+        assert walk(b) == want
+    }
+}
+
+test "TestCount, TestCount2" {
+    let len: u64 = 64 * 4 + 11
+    for step in [1u64, 3] {
+        let b = bloodset.BitSet.new(len)
+        let i: u64 = 0
+        while i < len {
+            assert b.count_ones() == i / step
+            let _ = b.set(i)
+            i += step
+        }
+        assert b.count_ones() == (len + step - 1) / step
+    }
+}
+
+test "TestEqual" {
+    let a = bloodset.BitSet.new(100)
+    let c = bloodset.BitSet.new(100)
+    assert a != bloodset.BitSet.new(99)
+    assert a == c
+    let _ = a.set(99)
+    let _ = c.set(0)
+    assert a != c
+    let _ = c.set(99)
+    let _ = a.set(0)
+    assert a == c
+    assert bloodset.BitSet.new(0) == bloodset.BitSet.new(0)
+}
+
+test "TestInPlaceUnion" {
+    let (a, b) = pair(false)
+    let c = a.clone()
+    c.union_with(b)
+    let d = b.clone()
+    d.union_with(a)
+    assert c.count_ones() == 200
+    assert c == d
+}
+
+test "TestInplaceIntersection" {
+    let (a, b) = pair(true)
+    let c = a.clone()
+    c.intersection_with(b)
+    let d = b.clone()
+    d.intersection_with(a)
+    assert c.count_ones() == 50
+    assert c == d
+}
+
+test "TestInPlaceDifference" {
+    let (a, b) = pair(false)
+    let c = a.clone()
+    c.difference_with(b)
+    let d = b.clone()
+    d.difference_with(a)
+    assert c.count_ones() == 50
+    assert d.count_ones() == 150
+    assert c.len() == 100 && d.len() == 200
+}
+
+test "TestInPlaceDifferenceEmptyReceiver" {
+    let b = bloodset.BitSet.new(0)
+    b.difference_with(of(100, [5]))
+    assert b.len() == 0 && b.count_ones() == 0
+}
+
+test "TestInPlaceSymmetricDifference" {
+    let (a, b) = pair(true)
+    let c = a.clone()
+    c.symmetric_difference_with(b)
+    let d = b.clone()
+    d.symmetric_difference_with(a)
+    assert c.count_ones() == 150
+    assert c == d
+}
+
+test "TestSetRange: grows, but not for an empty range" {
+    let b = bloodset.BitSet.new(0)
+    b.set_range(4, 25)
+    assert b.len() == 25 && b.count_ones() == 21
+    b.set_range(100, 100)
+    assert b.len() == 25 && b.count_ones() == 21
+}
+
+test "TestSetRange: every range from zero" {
+    for len in 0..256 {
+        for end in 0..=len {
+            let b = bloodset.BitSet.new(len)
+            b.set_range(0, end)
+            assert b.count_ones() == end
+        }
+    }
+}
+
+test "TestSetRange: every sub-range of 256 bits, also cleared and counted" {
+    let wrong: u64 = 0
+    for start in 0..256 {
+        for end in start..=256 {
+            let filled = bloodset.BitSet.new(256)
+            filled.set_range(start, end)
+            let holed = bloodset.BitSet.new(256)
+            holed.set_range(0, 256)
+            holed.clear_range(start, end)
+            for i in 0..256 {
+                let inside = i >= start && i < end
+                if filled.get(i) != inside || holed.get(i) == inside { wrong += 1 }
+            }
+            if holed.count_range(start, end) != 0 || filled.count_range(start, end) != end - start { wrong += 1 }
+        }
+    }
+    assert wrong == 0
+}
+
+test "TestBitSetOnesBetween" {
+    assert of(64, [0, 1]).count_range(5, 5) == 0
+    assert of(64, [1, 2, 3]).count_range(1, 3) == 2
+    assert of(64, [0, 1, 2, 3]).count_range(0, 4) == 4
+    assert of(128, [63, 64, 65]).count_range(63, 66) == 3
+    assert of(256, [0, 63, 64, 127, 128]).count_range(0, 129) == 5
+    assert of(256, [0, 100, 200]).count_range(0, 201) == 3
+    assert of(64, [1, 3]).count_range(0, 128) == 2
+    assert of(64, [1, 3]).count_range(100, 200) == 0
+}
+
+test "TestRankSelect, TestRankBoundaryIndices, TestRankBeyondLength" {
+    // Rank(i) in Go counts through i, so it is count_range(0, i + 1) here.
+    let b = of(1501, [2, 3, 5, 7, 11, 700, 1500])
+    assert b.count_range(0, 6) == 3
+    assert b.count_range(0, 7) == 3
+    assert b.count_range(0, 1501) == 7
+
+    for len in [0u64, 1, 64, 65, 128, 129] {
+        let c = bloodset.BitSet.new(len)
+        for i in 0..len {
+            if i % 3 == 0 || i == 64 || i == 127 || i == 128 { let _ = c.set(i) }
+        }
+        let want: u64 = 0
+        for i in 0..len {
+            assert c.count_range(0, i) == want
+            if c.get(i) { want += 1 }
+        }
+        for end in [len, len + 1, 1000, std.u64.MAX] { assert c.count_range(0, end) == want }
+    }
+}
+
+test "TestPopcntSlice" {
+    let b = bloodset.BitSet.new(640)
+    let words: [u64; 10] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29]
+    for w in 0..10 {
+        for i in 0..64 {
+            if (words[w] >> i) & 1 == 1 { let _ = b.set(w * 64 + i) }
+        }
+    }
+    assert b.count_ones() == 27
+}
+
+test "FuzzSetOperations" (seed: u64, mut random: std.Tape) {
+    let a = bloodset.BitSet.new(random.pick(300))
+    let b = bloodset.BitSet.new(random.pick(300))
+    for i in 0..a.len() { if random.bool() { let _ = a.set(i) } }
+    for i in 0..b.len() { if random.bool() { let _ = b.set(i) } }
+    let longer = std.num.max(a.len(), b.len())
+
+    let union = a.clone()
+    union.union_with(b)
+    let both = a.clone()
+    both.intersection_with(b)
+    let only_a = a.clone()
+    only_a.difference_with(b)
+    let one_side = a.clone()
+    one_side.symmetric_difference_with(b)
+    assert union.len() == longer && both.len() == longer && one_side.len() == longer
+    assert only_a.len() == a.len()
+
+    // Reading past `len` is allowed, so go a word beyond it to catch stray bits.
+    let ones: u64 = 0
+    for i in 0..longer + 64 {
+        assert union.get(i) == (a.get(i) || b.get(i))
+        assert both.get(i) == (a.get(i) && b.get(i))
+        assert only_a.get(i) == (a.get(i) && !b.get(i))
+        assert one_side.get(i) == (a.get(i) != b.get(i))
+        if one_side.get(i) { ones += 1 }
+    }
+    assert one_side.count_ones() == ones
+}

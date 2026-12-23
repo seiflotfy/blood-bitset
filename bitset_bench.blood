@@ -1,0 +1,108 @@
+namespace bloodset.bench
+
+const BITS: u64 = 65_536
+
+/// A bitset with every `step`th bit set.
+priv fn every(step: u64) -> bloodset.BitSet {
+    let b = bloodset.BitSet.new(BITS)
+    let i: u64 = 0
+    while i < BITS {
+        let _ = b.set(i)
+        i += step
+    }
+    b
+}
+
+priv fn sum_set(b: bloodset.BitSet) -> u64 {
+    let sum: u64 = 0
+    b.for_each_set { i => sum += i }
+    sum
+}
+
+/// One `set` at a scattered index.
+pub fn bench_set(mut b: std.perf.Bencher) -> u64 {
+    let map = bloodset.BitSet.new(BITS)
+    let i: u64 = 0
+    let changed: u64 = 0
+    while b.step() {
+        i = (i + 40_503) % BITS
+        if map.set(i.black_box()) { changed += 1 }
+    }
+    changed + map.count_ones()
+}
+
+/// One `get` at a scattered index.
+pub fn bench_get(mut b: std.perf.Bencher) -> u64 {
+    let map = every(3)
+    let i: u64 = 0
+    let hits: u64 = 0
+    while b.step() {
+        i = (i + 40_503) % BITS
+        if map.get(i.black_box()) { hits += 1 }
+    }
+    hits
+}
+
+/// `set_range` then `clear_range` over all but the first and last bit.
+pub fn bench_set_clear_range(mut b: std.perf.Bencher) -> u64 {
+    let map = bloodset.BitSet.new(BITS)
+    b.set_bytes_per_iter(BITS / 8 * 2)
+    while b.step() {
+        map.set_range(1u64.black_box(), BITS - 1)
+        map.clear_range(1u64.black_box(), BITS - 1)
+    }
+    map.count_ones()
+}
+
+/// `count_ones` over 64 Ki bits.
+pub fn bench_count_ones(mut b: std.perf.Bencher) -> u64 {
+    let map = every(3)
+    let acc: u64 = 0
+    b.set_bytes_per_iter(BITS / 8)
+    while b.step() { acc ^= map.count_ones().black_box() }
+    acc
+}
+
+/// `count_range` over all but the first and last bit.
+pub fn bench_count_range(mut b: std.perf.Bencher) -> u64 {
+    let map = every(3)
+    let acc: u64 = 0
+    b.set_bytes_per_iter(BITS / 8)
+    while b.step() { acc ^= map.count_range(1u64.black_box(), BITS - 1).black_box() }
+    acc
+}
+
+/// `union_with` over 64 Ki bits.
+pub fn bench_union_with(mut b: std.perf.Bencher) -> u64 {
+    let map = every(3)
+    let other = every(5)
+    b.set_bytes_per_iter(BITS / 8)
+    while b.step() { map.union_with(other) }
+    map.count_ones()
+}
+
+/// `for_each_set` with half the bits set.
+pub fn bench_for_each_set_dense(mut b: std.perf.Bencher) -> u64 {
+    let map = every(2)
+    let acc: u64 = 0
+    while b.step() { acc ^= sum_set(map).black_box() }
+    acc
+}
+
+/// `for_each_set` with one bit in 1024 set.
+pub fn bench_for_each_set_sparse(mut b: std.perf.Bencher) -> u64 {
+    let map = every(1024)
+    let acc: u64 = 0
+    while b.step() { acc ^= sum_set(map).black_box() }
+    acc
+}
+
+/// `next_clear` that scans 64 Ki bits to find the last one.
+pub fn bench_next_clear(mut b: std.perf.Bencher) -> u64 {
+    let map = bloodset.BitSet.new(BITS)
+    map.set_range(0, BITS - 1)
+    let acc: u64 = 0
+    b.set_bytes_per_iter(BITS / 8)
+    while b.step() { acc ^= (map.next_clear(0) ?? 0).black_box() }
+    acc
+}

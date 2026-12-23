@@ -1,0 +1,150 @@
+namespace bloodset.tests
+
+priv fn of(len: u64, ones: Vec<u64>) -> bloodset.BitSet {
+    let b = bloodset.BitSet.new(len)
+    for i in ones { let _ = b.set(i) }
+    b
+}
+
+priv fn ones(b: bloodset.BitSet) -> Vec<u64> {
+    let out: Vec<u64> = []
+    b.for_each_set { i => out.push(i) }
+    out
+}
+
+test "set and clear report whether the bit changed" {
+    let b = bloodset.BitSet.new(65)
+    assert b.len() == 65
+    assert b.set(63) && b.set(64)
+    assert !b.set(64)
+    assert b.get(63) && b.get(64) && !b.get(62) && !b.get(0)
+    assert b.clear(63)
+    assert !b.clear(63)
+    assert !b.get(63) && b.get(64)
+}
+
+test "ranges stop at both ends across word boundaries" {
+    let b = bloodset.BitSet.new(200)
+    b.set_range(63, 129)
+    assert !b.get(62) && b.get(63) && b.get(128) && !b.get(129)
+    assert b.count_ones() == 66
+    assert b.count_range(0, 64) == 1
+    assert b.count_range(64, 128) == 64
+    assert b.count_range(100, 100) == 0
+    b.clear_range(64, 128)
+    assert ones(b) == [63, 128]
+    b.set_range(5, 5)
+    assert b.count_ones() == 2
+}
+
+test "searches stop at the length, not at the end of the last word" {
+    let b = bloodset.BitSet.new(70)
+    assert b.next_set(0) is .None
+    b.set_range(0, 70)
+    assert b.next_clear(0) is .None
+    assert b.next_set(69) == .Some(69)
+    assert b.next_set(70) is .None
+    let _ = b.clear(66)
+    assert b.next_clear(3) == .Some(66)
+    assert b.next_clear(67) is .None
+}
+
+test "searches find a lone bit at any distance" {
+    let len: u64 = 46 * 64 + 5
+    let empty = bloodset.BitSet.new(len)
+    let full = bloodset.BitSet.new(len)
+    full.set_range(0, len)
+    assert empty.next_set(1) is .None && full.next_clear(1) is .None
+    for w in 0..47 {
+        let i = w * 64 + 4
+        let _ = empty.set(i)
+        let _ = full.clear(i)
+        assert empty.next_set(1) == .Some(i)
+        assert full.next_clear(1) == .Some(i)
+        let _ = empty.clear(i)
+        let _ = full.set(i)
+    }
+}
+
+test "an empty bitset has nothing to find" {
+    let b = bloodset.BitSet.new(0)
+    assert b.len() == 0 && b.count_ones() == 0
+    assert b.next_set(0) is .None && b.next_clear(0) is .None
+    b.set_range(0, 0)
+    assert ones(b).is_empty()
+}
+
+test "equality compares the length as well as the bits" {
+    assert of(65, [3, 64]) == of(65, [3, 64])
+    assert of(65, [3]) != of(65, [4])
+    assert of(65, [3]) != of(66, [3])
+}
+
+test "set operations combine matching bits" {
+    let a = of(130, [1, 64, 129])
+    let b = of(130, [1, 65, 129])
+    let union = a.clone()
+    union.union_with(b)
+    assert ones(union) == [1, 64, 65, 129]
+    let both = a.clone()
+    both.intersection_with(b)
+    assert ones(both) == [1, 129]
+    let only_a = a.clone()
+    only_a.difference_with(b)
+    assert ones(only_a) == [64]
+    let one_side = a.clone()
+    one_side.symmetric_difference_with(b)
+    assert ones(one_side) == [64, 65]
+}
+
+test "random edits match a vector of bools" (seed: u64, mut random: std.Tape) {
+    // The model covers every index the edits can reach, and `len` tracks how far the bitset has grown.
+    let reach: u64 = 1500
+    let len = random.pick(reach)
+    let b = bloodset.BitSet.new(len)
+    let model: Vec<bool> = Vec.filled(reach, false)
+    for _ in 0..random.pick(40) {
+        let start = random.pick(reach)
+        let end = random.uint_span(start, reach)
+        match random.pick(4) {
+            0 => {
+                assert b.set(start) == !model[start]
+                model[start] = true
+                len = std.num.max(len, start + 1)
+            }
+            1 => {
+                assert b.clear(start) == model[start]
+                model[start] = false
+            }
+            2 => {
+                b.set_range(start, end)
+                for i in start..end { model[i] = true }
+                if start < end { len = std.num.max(len, end) }
+            }
+            _ => {
+                b.clear_range(start, end)
+                for i in start..end { model[i] = false }
+            }
+        }
+    }
+    assert b.len() == len
+    let expected = [i for i in 0..reach if model[i]]
+    assert ones(b) == expected
+    assert b.count_ones() == expected.len()
+
+    let from = random.pick(reach)
+    let to = random.uint_span(from, reach)
+    assert b.get(from) == model[from]
+    let in_range: u64 = 0
+    for i in from..to { if model[i] { in_range += 1 } }
+    assert b.count_range(from, to) == in_range
+
+    let set: Option<u64> = .None
+    let clear: Option<u64> = .None
+    for i in from..len {
+        if model[i] && set is .None { set = .Some(i) }
+        if !model[i] && clear is .None { clear = .Some(i) }
+    }
+    assert b.next_set(from) == set
+    assert b.next_clear(from) == clear
+}
