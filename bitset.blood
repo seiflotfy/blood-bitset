@@ -119,7 +119,8 @@ pub fn BitSet.flip_range(mut b: BitSet, start: u64, end: u64) {
         return
     }
     b.words[first] ^= mask_from(start)
-    for w in first + 1..last { b.words[w] = ~b.words[w] }
+    let between = b.words.items.slice_mut(first + 1, last)
+    for word in mut between { word = ~word }
     b.words[last] ^= mask_to(end)
 }
 
@@ -283,11 +284,10 @@ pub fn BitSet.any(b: BitSet) -> bool { !b.none() }
 
 /// Whether every bit set in `other` is set in `b`. The lengths don't matter.
 pub fn BitSet.is_super_set(b: BitSet, other: BitSet) -> bool {
-    for w in 0..other.words.len() {
-        let have: u64 = if w < b.words.len() { b.words[w] } else { 0 }
-        if other.words[w] & ~have != 0 { return false }
+    for w in 0..std.num.min(b.words.len(), other.words.len()) {
+        if other.words[w] & ~b.words[w] != 0 { return false }
     }
-    true
+    count_past(other, b) == 0
 }
 
 /// Whether `b` has every bit set in `other`, and more.
@@ -424,24 +424,25 @@ pub fn BitSet.complement(b: BitSet) -> BitSet {
 }
 
 /// The number of bits set in either bitset, without building the union.
+@overflow(wrap)
 pub fn BitSet.union_cardinality(b: BitSet, other: BitSet) -> u64 {
-    b.count() + other.count() - b.intersection_cardinality(other)
+    count_shared(b, other) { x, y => x | y } + count_past(b, other) + count_past(other, b)
 }
 
 /// The number of bits set in both bitsets, without building the intersection.
 @overflow(wrap)
-pub fn BitSet.intersection_cardinality(b: BitSet, other: BitSet) -> u64 {
-    let total: u64 = 0
-    for w in 0..std.num.min(b.words.len(), other.words.len()) { total += (b.words[w] & other.words[w]).popcount() }
-    total
-}
+pub fn BitSet.intersection_cardinality(b: BitSet, other: BitSet) -> u64 { count_shared(b, other) { x, y => x & y } }
 
 /// The number of bits set in `b` and not in `other`, without building the difference.
-pub fn BitSet.difference_cardinality(b: BitSet, other: BitSet) -> u64 { b.count() - b.intersection_cardinality(other) }
+@overflow(wrap)
+pub fn BitSet.difference_cardinality(b: BitSet, other: BitSet) -> u64 {
+    count_shared(b, other) { x, y => x & ~y } + count_past(b, other)
+}
 
 /// The number of bits set in exactly one bitset, without building the symmetric difference.
+@overflow(wrap)
 pub fn BitSet.symmetric_difference_cardinality(b: BitSet, other: BitSet) -> u64 {
-    b.count() + other.count() - 2 * b.intersection_cardinality(other)
+    count_shared(b, other) { x, y => x ^ y } + count_past(b, other) + count_past(other, b)
 }
 
 /// The bits of `b` at the positions set in `mask`, packed together from bit 0.
@@ -717,6 +718,20 @@ priv fn clean_last_word(mut b: BitSet) {
     if b.bits & 63 != 0 { b.words[b.bits >> 6] &= mask_to(b.bits) }
 }
 
+/// The number of set bits in `op(x, y)` over the pairs of words that both bitsets have.
+@inline(always)
+@overflow(wrap)
+priv fn count_shared(b: BitSet, other: BitSet, op: (u64, u64) -> u64) -> u64 {
+    let total: u64 = 0
+    for w in 0..std.num.min(b.words.len(), other.words.len()) { total += op(b.words[w], other.words[w]).popcount() }
+    total
+}
+
+/// The number of set bits in the words of `b` past the last word of `other`.
+priv fn count_past(b: BitSet, other: BitSet) -> u64 {
+    popcount(b.words.view_of()[std.num.min(b.words.len(), other.words.len())..b.words.len()])
+}
+
 /// The number of set bits in `words`. The total can't overflow, and wrapping lets the loop vectorize.
 @overflow(wrap)
 priv fn popcount(words: [u64]) -> u64 {
@@ -730,14 +745,16 @@ priv fn next_match(b: BitSet, from: u64, flip: u64) -> Option<u64> {
     if from >= b.bits { return .None }
     let words = b.words.view_of()
     let w = from >> 6
-    let word = (words[w] ^ flip) & mask_from(from)
+    let i = from
+    let word = (words[w] ^ flip) >> (from & 63)
     while word == 0 {
         w += 1
         if w == words.len() { return .None }
+        i = w << 6
         word = words[w] ^ flip
     }
     // Flipping also turns on the unused bits past the end of the last word.
-    let i = (w << 6) | word.trailing_zeros()
+    i += word.trailing_zeros()
     if i < b.bits { .Some(i) } else { .None }
 }
 
