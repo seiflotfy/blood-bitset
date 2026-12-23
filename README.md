@@ -5,7 +5,7 @@ A growable bitset for [Blood](https://github.com/anomalyco/blood), ported from t
 ## Try it
 
 1. Make a project: `blood new app && cd app`
-2. Add the package: `blood pkg add github:seiflotfy/blood-bitset@v0.1.0 --name bitset`
+2. Add the package: `blood pkg add github:seiflotfy/blood-bitset@v0.1.1 --name bitset`
 3. Replace `main.blood` with this:
 
    ```blood
@@ -68,11 +68,14 @@ Write these differently:
 - `words` replaces `Bytes`.
 - A `Format` passed to the functions ending in `_with` replaces `LittleEndian()` and `Base64StdEncoding()`.
 - Reading and writing use bytes in memory, not streams.
+- To tell read errors apart, match on `ReadError`. `"$e"` is Go's message, word for word.
 
 Expect different results here:
 
 - `BitSet.new` traps when the size can't be allocated, like Go's `MustNew`. Go's `New` returns an empty set.
 - `from_with_length` and `deposit_to` clear bits past the length. Go keeps them.
+- `unmarshal_json` keeps the old contents when it fails. Go empties the set if the data inside the JSON string is cut short.
+- `unmarshal_json` fails with Blood's own `std.json.Bad`, so those messages aren't Go's.
 - `dump_as_bits` on an empty set is always an empty string. Go returns `.` if the set was never allocated.
 
 ## Credit and license

@@ -536,13 +536,22 @@ pub struct Format {
     pub base64: std.enc.Base64 = .Url
 }
 
-/// Why `read_from` failed.
-@derive(Copy, Eq, Show)
+/// Why `read_from` failed. Shown in text, it is Go's error message.
+@derive(Copy, Eq)
 pub enum ReadError {
     /// The input ended early.
     UnexpectedEnd
     /// The input claims more bits than memory could hold.
     LengthOutOfRange
+}
+
+impl std.Show for ReadError {
+    fn show(e: ReadError, mut s: str) {
+        s.push(match e {
+            .UnexpectedEnd => "unexpected EOF"
+            .LengthOutOfRange => "unmarshalling error: length out of range"
+        })
+    }
 }
 
 /// The number of bytes `write_to` writes.

@@ -358,6 +358,18 @@ test "TestBitSetOnesBetween" {
     assert of(256, [0, 100, 200]).ones_between(0, 201) == 3
     assert of(64, [1, 3]).ones_between(0, 128) == 2
     assert of(64, [1, 3]).ones_between(100, 200) == 0
+
+    let state: u64 = 88_172_645_463_325_252
+    for _ in 0..100_000 {
+        let len = xorshift(mut state) % 1024 + 64
+        let b = bitset.BitSet.new(len)
+        for _ in 0..len / 4 { b.set(xorshift(mut state) % len) }
+        let from = xorshift(mut state) % len
+        let to = from + xorshift(mut state) % (len - from)
+        let want: u64 = 0
+        for i in from..to { if b.test(i) { want += 1 } }
+        assert b.ones_between(from, to) == want
+    }
 }
 
 test "TestSetTo, TestFlip" {
@@ -874,7 +886,7 @@ test "TestExtract, TestDeposit, TestPext, TestPdep" {
     assert bitset.BitSet.from([9]).deposit(mask).words()[0] == 0x42
 
     let state: u64 = 88_172_645_463_325_252
-    for _ in 0..10_000 {
+    for _ in 0..1_000_000 {
         let word = xorshift(mut state)
         let m = xorshift(mut state)
         let packed: u64 = 0
@@ -894,24 +906,28 @@ test "TestExtract, TestDeposit, TestPext, TestPdep" {
     }
 }
 
-test "TestBitSetExtract, TestBitSetDeposit: random masks" (seed: u64, mut random: std.Tape) {
-    let len = random.uint_span(1, 300)
-    let from = bitset.BitSet.new(len)
-    let mask = bitset.BitSet.new(len)
-    for i in 0..len {
-        from.set_to(i, random.bool())
-        mask.set_to(i, random.bool())
-    }
-    let packed = from.extract(mask)
-    let at: u64 = 0
-    for i in 0..len {
-        if mask.test(i) {
-            assert packed.test(at) == from.test(i)
-            at += 1
+test "TestBitSetExtract, TestBitSetDeposit: random masks" {
+    let state: u64 = 88_172_645_463_325_252
+    for _ in 0..10_000 {
+        let len = xorshift(mut state) % 1087 + 1
+        let from = bitset.BitSet.new(len)
+        let mask = bitset.BitSet.new(len)
+        for i in 0..len {
+            let draw = xorshift(mut state)
+            from.set_to(i, draw & 1 == 1)
+            mask.set_to(i, draw & 2 == 2)
         }
+        let packed = from.extract(mask)
+        let at: u64 = 0
+        for i in 0..len {
+            if mask.test(i) {
+                assert packed.test(at) == from.test(i)
+                at += 1
+            }
+        }
+        assert packed.len() == at
+        assert packed.deposit(mask) == from.intersection(mask)
     }
-    assert packed.len() == at
-    assert packed.deposit(mask) == from.intersection(mask)
 }
 
 test "TestExtractToEdgeCases, TestDepositToEdgeCases, TestDepositToShortSource" {
@@ -973,6 +989,9 @@ test "TestReadFromTruncatedStream, TestReadFromPartialPayloadIsConsumed, TestRea
         assert (try b.unmarshal_binary(huge)) is .Err(.LengthOutOfRange)
         assert b == of(10, [3])
     }
+    // Go's messages.
+    assert "${bitset.ReadError.UnexpectedEnd}" == "unexpected EOF"
+    assert "${bitset.ReadError.LengthOutOfRange}" == "unmarshalling error: length out of range"
 }
 
 test "TestReadFrom: Go's own gzipped bitsets" {
