@@ -1,0 +1,795 @@
+// Follows https://github.com/bits-and-blooms/bitset at ec8b6c0, function by function.
+// Copyright (c) 2014 the bitset authors. BSD license, see LICENSE-go-bitset.
+namespace bitset
+
+/// A bitset that grows on demand, packed 64 bits to a word.
+///
+/// Setting a bit at or past `len` extends `len` to just past it. Every bit past `len` reads as clear.
+/// The index decides how much memory that takes, about `i / 8` bytes, so check untrusted indexes first.
+///
+/// Functions have the names and results of Go's `bitset`, in snake case. `==` is `Equal`, `.clone()` is
+/// `Clone`, and `"$b"` is `String`.
+///
+/// `words` is exactly as long as `bits` needs, and bits past `len` in the last word are always zero,
+/// so equality and counting can work on whole words.
+@derive(Eq)
+pub struct BitSet {
+    priv words: Vec<u64>
+    priv bits: u64
+}
+
+/// Creates a bitset of `len` clear bits. Starting at the final length avoids growing later.
+pub fn BitSet.new(len: u64) -> BitSet {
+    BitSet { words: Vec.filled<u64>(words_for(len), 0), bits: len }
+}
+
+/// Creates a bitset from `words`, 64 bits to each, lowest bit first.
+pub fn BitSet.from(move words: Vec<u64>) -> BitSet {
+    let bits = words.len() * 64
+    BitSet { words, bits }
+}
+
+/// Creates a bitset of `len` bits from `words`, which must have room for them. Drops anything past `len`.
+pub fn BitSet.from_with_length(len: u64, move words: Vec<u64>) -> BitSet requires words.len() >= words_for(len) {
+    let b = BitSet { words, bits: len }
+    b.words.truncate(words_for(len))
+    clean_last_word(mut b)
+    b
+}
+
+/// Replaces the contents with `words`, 64 bits to each.
+pub fn BitSet.set_bitset_from(mut b: BitSet, move words: Vec<u64>) { b = BitSet.from(words) }
+
+/// The most bits a bitset could have. Memory runs out long before that.
+pub fn cap() -> u64 { std.u64.MAX }
+
+/// The bits, 64 to a word, lowest bit first.
+pub fn BitSet.words(b: BitSet) -> [u64] from { b } { b.words.view_of() }
+
+/// The bits, 64 to a word, for changing in place. Leave the bits past `len` in the last word clear,
+/// or counts and comparisons will be wrong.
+pub fn BitSet.words_mut(mut b: BitSet) -> [u64] from { b } { b.words.view_of_mut() }
+
+/// The number of bits, set or clear.
+pub fn BitSet.len(b: BitSet) -> u64 { b.bits }
+
+/// Whether bit `i` is set.
+@inline
+pub fn BitSet.test(b: BitSet, i: u64) -> bool {
+    i < b.bits && (b.words[i >> 6] >> (i & 63)) & 1 == 1
+}
+
+/// Bits `i` to `i + 63` as one word. Bits past `len` read as clear.
+pub fn BitSet.get_word64_at_bit(b: BitSet, i: u64) -> u64 {
+    let w = i >> 6
+    if w >= b.words.len() { return 0 }
+    let low = b.words[w] >> (i & 63)
+    if i & 63 == 0 || w + 1 == b.words.len() { return low }
+    low | (b.words[w + 1] << (64 - (i & 63)))
+}
+
+/// Sets bit `i`, growing to hold it.
+@inline
+pub fn BitSet.set(mut b: BitSet, i: u64) {
+    if i >= b.bits { grow(mut b, i + 1) }
+    b.words[i >> 6] |= 1u64 << (i & 63)
+}
+
+/// Clears bit `i`. Never grows.
+@inline
+pub fn BitSet.clear(mut b: BitSet, i: u64) {
+    if i < b.bits { b.words[i >> 6] &= ~(1u64 << (i & 63)) }
+}
+
+/// Sets bit `i` if `value` is true, growing to hold it, and clears it otherwise.
+@inline
+pub fn BitSet.set_to(mut b: BitSet, i: u64, value: bool) { if value { b.set(i) } else { b.clear(i) } }
+
+/// Flips bit `i`, growing to hold it.
+@inline
+pub fn BitSet.flip(mut b: BitSet, i: u64) {
+    if i >= b.bits { grow(mut b, i + 1) }
+    b.words[i >> 6] ^= 1u64 << (i & 63)
+}
+
+/// Sets every bit in `start..end`, growing to hold them. Does nothing unless `start < end`.
+pub fn BitSet.set_range(mut b: BitSet, start: u64, end: u64) {
+    if start >= end { return }
+    if end > b.bits { grow(mut b, end) }
+    let first = start >> 6
+    let last = (end - 1) >> 6
+    if first == last {
+        b.words[first] |= mask_from(start) & mask_to(end)
+        return
+    }
+    b.words[first] |= mask_from(start)
+    let between = b.words.items.slice_mut(first + 1, last)
+    between.fill(std.u64.MAX)
+    b.words[last] |= mask_to(end)
+}
+
+/// Flips every bit in `start..end`, growing to hold them. Does nothing unless `start < end`.
+pub fn BitSet.flip_range(mut b: BitSet, start: u64, end: u64) {
+    if start >= end { return }
+    if end > b.bits { grow(mut b, end) }
+    let first = start >> 6
+    let last = (end - 1) >> 6
+    if first == last {
+        b.words[first] ^= mask_from(start) & mask_to(end)
+        return
+    }
+    b.words[first] ^= mask_from(start)
+    for w in first + 1..last { b.words[w] = ~b.words[w] }
+    b.words[last] ^= mask_to(end)
+}
+
+/// Clears every bit in `start..end`. Never grows. Go has no equivalent.
+pub fn BitSet.clear_range(mut b: BitSet, start: u64, end: u64) {
+    let stop = std.num.min(end, b.bits)
+    if start >= stop { return }
+    let first = start >> 6
+    let last = (stop - 1) >> 6
+    if first == last {
+        b.words[first] &= ~(mask_from(start) & mask_to(stop))
+        return
+    }
+    b.words[first] &= ~mask_from(start)
+    let between = b.words.items.slice_mut(first + 1, last)
+    between.fill(0)
+    b.words[last] &= ~mask_to(stop)
+}
+
+/// Sets every bit.
+pub fn BitSet.set_all(mut b: BitSet) { b.set_range(0, b.bits) }
+
+/// Clears every bit and keeps the length.
+pub fn BitSet.clear_all(mut b: BitSet) { b.clear_range(0, b.bits) }
+
+/// Inserts a clear bit at `i`, moving that bit and all later ones up by one. Past the end, grows to `i + 1` bits.
+pub fn BitSet.insert_at(mut b: BitSet, i: u64) {
+    if i >= b.bits {
+        grow(mut b, i + 1)
+        return
+    }
+    grow(mut b, b.bits + 1)
+    let at = i >> 6
+    let w = b.words.len() - 1
+    while w > at {
+        b.words[w] = (b.words[w] << 1) | (b.words[w - 1] >> 63)
+        w -= 1
+    }
+    let moved = b.words[at] & mask_from(i)
+    b.words[at] = (b.words[at] ^ moved) | (moved << 1)
+}
+
+/// Deletes bit `i`, moving all later ones down by one. Past the end, does nothing.
+pub fn BitSet.delete_at(mut b: BitSet, i: u64) {
+    if i >= b.bits { return }
+    let at = i >> 6
+    let moved = b.words[at] & mask_from(i)
+    b.words[at] = (b.words[at] ^ moved) | ((moved >> 1) & mask_from(i))
+    for w in at + 1..b.words.len() {
+        b.words[w - 1] |= b.words[w] << 63
+        b.words[w] >>= 1
+    }
+    b.bits -= 1
+    b.words.truncate(words_for(b.bits))
+}
+
+/// Shortens to `last + 1` bits and frees the memory past them. Does nothing if that isn't shorter.
+pub fn BitSet.shrink(mut b: BitSet, last: u64) {
+    if last >= b.bits { return }
+    b.words = b.words.slice(0, words_for(last + 1))
+    b.bits = last + 1
+    clean_last_word(mut b)
+}
+
+/// Drops the clear words at the end and frees their memory. Keeps at least one word.
+pub fn BitSet.compact(mut b: BitSet) {
+    let used = b.words.len()
+    while used > 0 && b.words[used - 1] == 0 { used -= 1 }
+    b.shrink(std.num.max(used, 1) * 64 - 1)
+}
+
+/// Moves every bit up by `by`, filling with clear bits. Grows only as far as the last set bit needs.
+pub fn BitSet.shift_left(mut b: BitSet, by: u64) {
+    let .Some(top) = b.previous_set(std.u64.MAX) else { return }
+    if top + by >= b.bits { grow(mut b, top + by + 1) }
+    let skip = by >> 6
+    let shift = by & 63
+    let w = (top + by) >> 6
+    loop {
+        let word: u64 = 0
+        if w >= skip {
+            word = b.words[w - skip] << shift
+            if shift > 0 && w > skip { word |= b.words[w - skip - 1] >> (64 - shift) }
+        }
+        b.words[w] = word
+        if w == 0 { break }
+        w -= 1
+    }
+}
+
+/// Moves every bit down by `by`, dropping those that pass the start. Keeps the length.
+pub fn BitSet.shift_right(mut b: BitSet, by: u64) {
+    let len = b.words.len()
+    let skip = by >> 6
+    let shift = by & 63
+    for w in 0..len {
+        let word: u64 = 0
+        if skip < len - w {
+            word = b.words[w + skip] >> shift
+            if shift > 0 && skip + 1 < len - w { word |= b.words[w + skip + 1] << (64 - shift) }
+        }
+        b.words[w] = word
+    }
+}
+
+/// Copies bits into `dst` without changing its length, and returns how many: the shorter length of the two.
+/// Copies whole words, so it also clears any bits of `dst` that share the last copied word.
+pub fn BitSet.copy_to(b: BitSet, mut dst: BitSet) -> u64 {
+    for w in 0..std.num.min(b.words.len(), dst.words.len()) { dst.words[w] = b.words[w] }
+    clean_last_word(mut dst)
+    std.num.min(b.bits, dst.bits)
+}
+
+/// Makes `dst` equal to `b`, reusing its memory if there is enough.
+pub fn BitSet.copy_full(b: BitSet, mut dst: BitSet) {
+    dst.words.clear()
+    dst.words.append_copy(b.words)
+    dst.bits = b.bits
+}
+
+/// The number of set bits.
+pub fn BitSet.count(b: BitSet) -> u64 { popcount(b.words) }
+
+/// The number of set bits in `start..end`, or 0 unless `start < end`.
+pub fn BitSet.ones_between(b: BitSet, start: u64, end: u64) -> u64 {
+    let stop = std.num.min(end, b.bits)
+    if start >= stop { return 0 }
+    let first = start >> 6
+    let last = (stop - 1) >> 6
+    if first == last { return (b.words[first] & mask_from(start) & mask_to(stop)).popcount() }
+    let ends = (b.words[first] & mask_from(start)).popcount() + (b.words[last] & mask_to(stop)).popcount()
+    ends + popcount(b.words.view_of()[first + 1..last])
+}
+
+/// The number of set bits up to and including bit `i`.
+pub fn BitSet.rank(b: BitSet, i: u64) -> u64 { b.ones_between(0, i.saturating_add(1)) }
+
+/// The index of set bit number `n`, counting from 0, or `len` if there are too few.
+pub fn BitSet.select(b: BitSet, n: u64) -> u64 {
+    let left = n
+    for w in 0..b.words.len() {
+        let word = b.words[w]
+        let ones = word.popcount()
+        if left < ones {
+            for _ in 0..left { word &= word - 1 }
+            return (w << 6) + word.trailing_zeros()
+        }
+        left -= ones
+    }
+    b.bits
+}
+
+/// Whether every bit is set. True when `len` is 0.
+pub fn BitSet.all(b: BitSet) -> bool { b.count() == b.bits }
+
+/// Whether no bit is set.
+pub fn BitSet.none(b: BitSet) -> bool { b.next_set(0) is .None }
+
+/// Whether any bit is set.
+pub fn BitSet.any(b: BitSet) -> bool { !b.none() }
+
+/// Whether every bit set in `other` is set in `b`. The lengths don't matter.
+pub fn BitSet.is_super_set(b: BitSet, other: BitSet) -> bool {
+    for w in 0..other.words.len() {
+        let have: u64 = if w < b.words.len() { b.words[w] } else { 0 }
+        if other.words[w] & ~have != 0 { return false }
+    }
+    true
+}
+
+/// Whether `b` has every bit set in `other`, and more.
+pub fn BitSet.is_strict_super_set(b: BitSet, other: BitSet) -> bool { b.count() > other.count() && b.is_super_set(other) }
+
+/// The first set bit at or after `from`.
+pub fn BitSet.next_set(b: BitSet, from: u64) -> Option<u64> { next_match(b, from, 0) }
+
+/// The first clear bit at or after `from` and before `len`.
+pub fn BitSet.next_clear(b: BitSet, from: u64) -> Option<u64> { next_match(b, from, std.u64.MAX) }
+
+/// The last set bit at or before `from`.
+pub fn BitSet.previous_set(b: BitSet, from: u64) -> Option<u64> {
+    if b.bits == 0 { return .None }
+    previous_match(b, std.num.min(from, b.bits - 1), 0)
+}
+
+/// The last clear bit at or before `from`, or `.None` if `from` is past the end.
+pub fn BitSet.previous_clear(b: BitSet, from: u64) -> Option<u64> { previous_match(b, from, std.u64.MAX) }
+
+/// Fills `out` with the indexes of the set bits at or after `from`, as many as fit. Returns the last
+/// index written, or 0, and how many there are. To go on, call again from one past the last index.
+pub fn BitSet.next_set_many(b: BitSet, from: u64, mut out: [u64]) -> (u64, u64) {
+    let w = from >> 6
+    if w >= b.words.len() || out.len() == 0 { return (0, 0) }
+    let n: u64 = 0
+    let word = b.words[w] & mask_from(from)
+    loop {
+        while word != 0 {
+            out[n] = (w << 6) + word.trailing_zeros()
+            n += 1
+            if n == out.len() { return (out[n - 1], n) }
+            word &= word - 1
+        }
+        w += 1
+        if w == b.words.len() { break }
+        word = b.words[w]
+    }
+    (if n == 0 { 0 } else { out[n - 1] }, n)
+}
+
+/// Adds the index of each set bit to the end of `out`.
+pub fn BitSet.append_to(b: BitSet, mut out: Vec<u64>) {
+    out.reserve(b.count())
+    b.each_set { i => out.push(i) }
+}
+
+/// Writes the index of each set bit to the start of `out` and returns how many. Traps if they don't fit.
+pub fn BitSet.as_slice(b: BitSet, mut out: [u64]) -> u64 {
+    let n: u64 = 0
+    b.each_set { i =>
+        out[n] = i
+        n += 1
+    }
+    n
+}
+
+/// Calls `f` with the index of each set bit, in ascending order. To stop early, fail from `f`.
+pub fn BitSet.each_set(b: BitSet, f: u64 -> () fails E) fails E {
+    for w in 0..b.words.len() {
+        let word = b.words[w]
+        while word != 0 {
+            f((w << 6) + word.trailing_zeros())?
+            word &= word - 1
+        }
+    }
+}
+
+// The four loops below are bounded by both lengths, written out in place even where one is known to
+// be shorter. That lets the compiler drop the bounds checks; without it they ran four times slower.
+
+/// Keeps the bits set in either bitset. Grows to the longer length.
+pub fn BitSet.in_place_union(mut b: BitSet, other: BitSet) {
+    if other.bits > b.bits { grow(mut b, other.bits) }
+    for w in 0..std.num.min(b.words.len(), other.words.len()) { b.words[w] |= other.words[w] }
+}
+
+/// Keeps the bits set in both bitsets. Grows to the longer length.
+pub fn BitSet.in_place_intersection(mut b: BitSet, other: BitSet) {
+    if other.bits > b.bits { grow(mut b, other.bits) }
+    let shared = std.num.min(b.words.len(), other.words.len())
+    for w in 0..shared { b.words[w] &= other.words[w] }
+    let rest = b.words.items.slice_mut(shared, b.words.len())
+    rest.fill(0)
+}
+
+/// Clears the bits set in `other`. Keeps its own length.
+pub fn BitSet.in_place_difference(mut b: BitSet, other: BitSet) {
+    for w in 0..std.num.min(b.words.len(), other.words.len()) { b.words[w] &= ~other.words[w] }
+}
+
+/// Keeps the bits set in exactly one bitset. Grows to the longer length.
+pub fn BitSet.in_place_symmetric_difference(mut b: BitSet, other: BitSet) {
+    if other.bits > b.bits { grow(mut b, other.bits) }
+    for w in 0..std.num.min(b.words.len(), other.words.len()) { b.words[w] ^= other.words[w] }
+}
+
+/// The bits set in either bitset, at the longer length.
+pub fn BitSet.union(b: BitSet, other: BitSet) -> BitSet {
+    if b.bits < other.bits { return other.union(b) }
+    let out = b.clone()
+    out.in_place_union(other)
+    out
+}
+
+/// The bits set in both bitsets, at the shorter length. `in_place_intersection` gives the longer one, as in Go.
+pub fn BitSet.intersection(b: BitSet, other: BitSet) -> BitSet {
+    if b.bits > other.bits { return other.intersection(b) }
+    let out = b.clone()
+    for w in 0..std.num.min(out.words.len(), other.words.len()) { out.words[w] &= other.words[w] }
+    out
+}
+
+/// The bits set in `b` and not in `other`, at the length of `b`.
+pub fn BitSet.difference(b: BitSet, other: BitSet) -> BitSet {
+    let out = b.clone()
+    out.in_place_difference(other)
+    out
+}
+
+/// The bits set in exactly one bitset, at the longer length.
+pub fn BitSet.symmetric_difference(b: BitSet, other: BitSet) -> BitSet {
+    if b.bits < other.bits { return other.symmetric_difference(b) }
+    let out = b.clone()
+    out.in_place_symmetric_difference(other)
+    out
+}
+
+/// Every bit flipped.
+pub fn BitSet.complement(b: BitSet) -> BitSet {
+    let out = b.clone()
+    out.flip_range(0, b.bits)
+    out
+}
+
+/// The number of bits set in either bitset, without building the union.
+pub fn BitSet.union_cardinality(b: BitSet, other: BitSet) -> u64 {
+    b.count() + other.count() - b.intersection_cardinality(other)
+}
+
+/// The number of bits set in both bitsets, without building the intersection.
+@overflow(wrap)
+pub fn BitSet.intersection_cardinality(b: BitSet, other: BitSet) -> u64 {
+    let total: u64 = 0
+    for w in 0..std.num.min(b.words.len(), other.words.len()) { total += (b.words[w] & other.words[w]).popcount() }
+    total
+}
+
+/// The number of bits set in `b` and not in `other`, without building the difference.
+pub fn BitSet.difference_cardinality(b: BitSet, other: BitSet) -> u64 { b.count() - b.intersection_cardinality(other) }
+
+/// The number of bits set in exactly one bitset, without building the symmetric difference.
+pub fn BitSet.symmetric_difference_cardinality(b: BitSet, other: BitSet) -> u64 {
+    b.count() + other.count() - 2 * b.intersection_cardinality(other)
+}
+
+/// The bits of `b` at the positions set in `mask`, packed together from bit 0.
+pub fn BitSet.extract(b: BitSet, mask: BitSet) -> BitSet {
+    let out = BitSet.new(mask.count())
+    b.extract_to(mask, mut out)
+    out
+}
+
+/// Packs the bits of `b` at the positions set in `mask` into the start of `dst`, growing it to hold them.
+/// Start with a clear `dst`: like Go, this ORs into some of its words and overwrites others.
+pub fn BitSet.extract_to(b: BitSet, mask: BitSet, mut dst: BitSet) {
+    if b.bits == 0 { return }
+    let len = mask.count()
+    if len > dst.bits { grow(mut dst, len) }
+    let at: u64 = 0
+    for w in 0..std.num.min(b.words.len(), mask.words.len()) {
+        let ones = mask.words[w].popcount()
+        if ones == 0 { continue }
+        let packed = pack(b.words[w], mask.words[w])
+        let shift = at & 63
+        dst.words[at >> 6] |= packed << shift
+        if shift + ones > 64 { dst.words[(at >> 6) + 1] = packed >> (64 - shift) }
+        at += ones
+    }
+}
+
+/// The bits of `b`, taken in order from bit 0, spread out to the positions set in `mask`. Undoes `extract`.
+pub fn BitSet.deposit(b: BitSet, mask: BitSet) -> BitSet {
+    let out = BitSet.new(mask.bits)
+    b.deposit_to(mask, mut out)
+    out
+}
+
+/// Spreads the bits of `b`, taken in order from bit 0, to the positions set in `mask`. Other bits of `dst`
+/// keep their value, and positions past the end of `dst` are dropped.
+pub fn BitSet.deposit_to(b: BitSet, mask: BitSet, mut dst: BitSet) {
+    let at: u64 = 0
+    for w in 0..std.num.min(dst.words.len(), mask.words.len()) {
+        let m = mask.words[w]
+        if m == 0 { continue }
+        if at >> 6 >= b.words.len() { break }
+        dst.words[w] = (dst.words[w] & ~m) | spread(b.get_word64_at_bit(at), m)
+        at += m.popcount()
+    }
+    clean_last_word(mut dst)
+}
+
+/// Shows the set bits as `{1,5,9}`, stopping with `...` after 262,144 of them.
+impl std.Show for BitSet {
+    fn show(b: BitSet, mut s: str) {
+        s.push("{")
+        let shown: u64 = 0
+        let at = b.next_set(0)
+        while at is .Some(i) {
+            if shown > 0 { s.push(",") }
+            if shown == 262_144 {
+                s.push("...")
+                break
+            }
+            std.text.push_u64(mut s, i)
+            shown += 1
+            at = b.next_set(i + 1)
+        }
+        s.push("}")
+    }
+}
+
+/// Every word in binary, last word first and bit 0 rightmost, with a `.` after each. For debugging.
+pub fn BitSet.dump_as_bits(b: BitSet) -> str {
+    let out = ""
+    let w = b.words.len()
+    while w > 0 {
+        w -= 1
+        for i in 0..64 { out.push(if (b.words[w] >> (63 - i)) & 1 == 1 { "1" } else { "0" }) }
+        out.push(".")
+    }
+    out
+}
+
+/// The order of the bytes in each word when written out.
+@derive(Copy, Eq, Show)
+pub enum ByteOrder { BigEndian, LittleEndian }
+
+/// How to write a bitset. Go sets these for the whole program, with `LittleEndian()` and
+/// `Base64StdEncoding()`. Here they go to the functions ending in `_with`, and the others use Go's defaults.
+@derive(Copy)
+pub struct Format {
+    pub order: ByteOrder = .BigEndian
+    /// For JSON only. `.Url` and `.Standard` are the two that Go can read.
+    pub base64: std.enc.Base64 = .Url
+}
+
+/// Why `read_from` failed.
+@derive(Copy, Eq, Show)
+pub enum ReadError {
+    /// The input ended early.
+    UnexpectedEnd
+    /// The input claims more bits than memory could hold.
+    LengthOutOfRange
+}
+
+/// The number of bytes `write_to` writes.
+pub fn BitSet.binary_storage_size(b: BitSet) -> u64 { 8 + 8 * b.words.len() }
+
+/// Adds the bitset to the end of `out` in Go's binary format and returns the number of bytes added. The
+/// format is the length in bits, then the words, each as 8 bytes.
+pub fn BitSet.write_to(b: BitSet, mut out: std.bytes.Bytes) -> u64 { b.write_to_with(mut out, Format {}) }
+
+/// `write_to` in another format.
+pub fn BitSet.write_to_with(b: BitSet, mut out: std.bytes.Bytes, format: Format) -> u64 {
+    out.reserve(b.binary_storage_size())
+    match format.order {
+        .BigEndian => {
+            out.push_u64_be(b.bits)
+            for word in b.words { out.push_u64_be(word) }
+        }
+        .LittleEndian => {
+            out.push_u64_le(b.bits)
+            for word in b.words { out.push_u64_le(word) }
+        }
+    }
+    b.binary_storage_size()
+}
+
+/// Replaces the contents with the bitset at the front of `input`, moves `input` past it, and returns the
+/// number of bytes read. If the words are cut short, this uses up `input` and leaves the bitset empty. Other
+/// failures leave the bitset unchanged.
+pub fn BitSet.read_from(mut b: BitSet, mut input: std.bytes.Reader) -> u64 fails { ReadError } {
+    b.read_from_with(mut input, Format {})?
+}
+
+/// `read_from` in another format.
+pub fn BitSet.read_from_with(mut b: BitSet, mut input: std.bytes.Reader, format: Format) -> u64 fails { ReadError } {
+    let bits = read_word(mut input, format.order)?
+    let len = words_for(bits)
+    // Go's limit, the most bytes it can allocate.
+    if len > (1u64 << 48) / 8 { fail .LengthOutOfRange }
+    b.words.clear()
+    b.bits = 0
+    let .Some(bytes) = input.take(len * 8) else {
+        let _ = input.skip(input.remaining())
+        fail .UnexpectedEnd
+    }
+    b.words.reserve(len)
+    match format.order {
+        .BigEndian => for w in 0..len { b.words.push(std.bytes.load_u64_be(bytes, w * 8)) }
+        .LittleEndian => for w in 0..len { b.words.push(std.bytes.load_u64_le(bytes, w * 8)) }
+    }
+    b.bits = bits
+    clean_last_word(mut b)
+    b.binary_storage_size()
+}
+
+/// The bitset in Go's binary format. See `write_to`.
+pub fn BitSet.marshal_binary(b: BitSet) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    let _ = b.write_to(mut out)
+    out.into_vec()
+}
+
+/// Replaces the contents with the bitset at the front of `bytes`. Ignores anything after it. See `read_from`.
+pub fn BitSet.unmarshal_binary(mut b: BitSet, bytes: [u8]) fails { ReadError } {
+    let input = std.bytes.Reader.new(bytes)
+    let _ = b.read_from(mut input)?
+}
+
+/// The bitset as Go writes it in JSON: a string holding the binary format in base64. `std.json.encode`
+/// gives the same text.
+pub fn BitSet.marshal_json(b: BitSet) -> str { b.marshal_json_with(Format {}) }
+
+/// `marshal_json` in another format.
+pub fn BitSet.marshal_json_with(b: BitSet, format: Format) -> str {
+    let bytes = std.bytes.Bytes.new()
+    let _ = b.write_to_with(mut bytes, format)
+    "\"${std.enc.base64_str(bytes, format.base64)}\""
+}
+
+/// Replaces the contents with the bitset in `text`. On failure, leaves them unchanged.
+pub fn BitSet.unmarshal_json(mut b: BitSet, text: [u8]) fails { std.json.Bad } {
+    b.unmarshal_json_with(text, Format {})?
+}
+
+/// `unmarshal_json` in another format.
+pub fn BitSet.unmarshal_json_with(mut b: BitSet, text: [u8], format: Format) fails { std.json.Bad } {
+    let at: u64 = 0
+    let read = read_json(text, mut at, format)?
+    at = std.json.skip_ws(text, at)
+    if at < text.len() { fail std.json.Bad { at, expected: "end of input", found: .Other } }
+    b = read
+}
+
+impl std.Json for BitSet {
+    fn to_json(b: BitSet, mut out: [u8], mut at: u64) { std.json.put(mut out, mut at, b.marshal_json()) }
+    fn from_json(bytes: [u8], mut at: u64) -> BitSet fails { std.json.Bad } { read_json(bytes, mut at, Format {})? }
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> BitSet fails { std.json.Bad } {
+        read_json(bytes, mut at, Format {})?
+    }
+    fn absent() -> BitSet fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "bitset", found: .Missing }
+    }
+}
+
+/// Reads the bitset at `at`, a JSON string, and moves `at` past it.
+priv fn read_json(bytes: [u8], mut at: u64, format: Format) -> BitSet fails { std.json.Bad } {
+    let start = std.json.skip_ws(bytes, at)
+    let text = std.json.get_str_bytes(bytes, mut at)?
+    let out = BitSet.new(0)
+    try {
+        let binary = decode_base64(text, format.base64)?
+        let input = std.bytes.Reader.new(binary)
+        let _ = out.read_from_with(mut input, format)?
+    } catch {
+        std.Malformed { .. } => fail std.json.Bad { at: start, expected: "bitset in base64", found: .Str }
+        ReadError.UnexpectedEnd | ReadError.LengthOutOfRange => fail std.json.Bad { at: start, expected: "whole bitset", found: .Str }
+    }
+    out
+}
+
+/// Decodes base64 by Go's rules: skips line breaks, needs the padding, and allows stray bits before it.
+priv fn decode_base64(text: [u8], alphabet: std.enc.Base64) -> Vec<u8> fails { std.Malformed } {
+    let kept: Vec<u8> = Vec.with_capacity(text.len())
+    for c in text { if c != '\n' && c != '\r' { kept.push(c) } }
+    let len = kept.len()
+    if len % 4 != 0 { fail std.Malformed { at: len } }
+    for i in 0..len {
+        // Only the last two places can hold padding, and nothing can follow it.
+        if kept[i] == '=' && (i + 2 < len || kept[len - 1] != '=') { fail std.Malformed { at: i } }
+    }
+    std.enc.base64_decode_vec_with(kept, alphabet, .Lenient)?
+}
+
+priv fn read_word(mut input: std.bytes.Reader, order: ByteOrder) -> u64 fails { ReadError } {
+    let word = match order {
+        .BigEndian => input.u64_be()
+        .LittleEndian => input.u64_le()
+    }
+    let .Some(value) = word else {
+        let _ = input.skip(input.remaining())
+        fail .UnexpectedEnd
+    }
+    value
+}
+
+/// The words needed to hold `bits` bits.
+priv fn words_for(bits: u64) -> u64 {
+    let partial: u64 = if bits % 64 == 0 { 0 } else { 1 }
+    bits / 64 + partial
+}
+
+/// Extends `b` to `len` bits, which must be more than it has.
+@inline(never)
+priv fn grow(mut b: BitSet, len: u64) {
+    let have = b.words.len()
+    let need = words_for(len)
+    // `push` grows the buffer geometrically. Reserve only for jumps bigger than that.
+    if need - have > have { b.words.reserve(need - have) }
+    for _ in have..need { b.words.push(0) }
+    b.bits = len
+}
+
+/// The bits of `start`'s word from `start` up.
+@inline
+priv fn mask_from(start: u64) -> u64 { std.u64.MAX << (start & 63) }
+
+/// The bits below `end` in the word that holds bit `end - 1`.
+@inline
+priv fn mask_to(end: u64) -> u64 { std.u64.MAX >> (63 - ((end - 1) & 63)) }
+
+/// Clears the bits past `len` in the last word.
+@inline
+priv fn clean_last_word(mut b: BitSet) {
+    if b.bits & 63 != 0 { b.words[b.bits >> 6] &= mask_to(b.bits) }
+}
+
+/// The number of set bits in `words`. The total can't overflow, and wrapping lets the loop vectorize.
+@overflow(wrap)
+priv fn popcount(words: [u64]) -> u64 {
+    let total: u64 = 0
+    for word in words { total += word.popcount() }
+    total
+}
+
+/// The first bit at or after `from` that is set once each word is XORed with `flip`.
+priv fn next_match(b: BitSet, from: u64, flip: u64) -> Option<u64> {
+    if from >= b.bits { return .None }
+    let words = b.words.view_of()
+    let w = from >> 6
+    let word = (words[w] ^ flip) & mask_from(from)
+    while word == 0 {
+        w += 1
+        if w == words.len() { return .None }
+        word = words[w] ^ flip
+    }
+    // Flipping also turns on the unused bits past the end of the last word.
+    let i = (w << 6) | word.trailing_zeros()
+    if i < b.bits { .Some(i) } else { .None }
+}
+
+/// The last bit at or before `from` that is set once each word is XORed with `flip`.
+priv fn previous_match(b: BitSet, from: u64, flip: u64) -> Option<u64> {
+    if from >= b.bits { return .None }
+    let w = from >> 6
+    let word = (b.words[w] ^ flip) & mask_to(from + 1)
+    while word == 0 {
+        if w == 0 { return .None }
+        w -= 1
+        word = b.words[w] ^ flip
+    }
+    .Some((w << 6) + 63 - word.leading_zeros())
+}
+
+/// Packs the bits of `word` chosen by `mask` into the low end. This is `compress` from Hacker's Delight,
+/// 7-4: six rounds, each moving bits down by twice as far as the last.
+priv fn pack(word: u64, mask: u64) -> u64 {
+    let x = word & mask
+    let m = mask
+    let gaps = ~mask << 1
+    for round in 0..6 {
+        let by = 1u64 << round
+        let odd = gaps.prefix_xor()
+        let moving = odd & m
+        m = (m ^ moving) | (moving >> by)
+        let t = x & moving
+        x = (x ^ t) | (t >> by)
+        gaps &= ~odd
+    }
+    x
+}
+
+/// Spreads the low bits of `word` to the positions chosen by `mask`. This is `expand` from Hacker's
+/// Delight, 7-5: the rounds of `pack`, undone in reverse.
+priv fn spread(word: u64, mask: u64) -> u64 {
+    let moves: [u64; 6] = [0, 0, 0, 0, 0, 0]
+    let m = mask
+    let gaps = ~mask << 1
+    for round in 0..6 {
+        let odd = gaps.prefix_xor()
+        let moving = odd & m
+        moves[round] = moving
+        m = (m ^ moving) | (moving >> (1u64 << round))
+        gaps &= ~odd
+    }
+    let x = word
+    for step in 0..6 {
+        let round = 5 - step
+        let moving = moves[round]
+        x = (x & ~moving) | ((x << (1u64 << round)) & moving)
+    }
+    x & mask
+}

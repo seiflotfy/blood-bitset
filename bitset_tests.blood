@@ -1,77 +1,1142 @@
-namespace bloodset.tests
+// Mostly ported from https://github.com/bits-and-blooms/bitset at ec8b6c0.
+// Copyright (c) 2014 the bitset authors. BSD license, see LICENSE-go-bitset.
+//
+// Tests that come from Go name the Go tests they cover.
+namespace bitset.bitset_tests
 
-priv fn of(len: u64, ones: Vec<u64>) -> bloodset.BitSet {
-    let b = bloodset.BitSet.new(len)
-    for i in ones { let _ = b.set(i) }
+@derive(Copy)
+struct Stop {}
+
+priv fn of(len: u64, ones: Vec<u64>) -> bitset.BitSet {
+    let b = bitset.BitSet.new(len)
+    for i in ones { b.set(i) }
     b
 }
 
-priv fn ones(b: bloodset.BitSet) -> Vec<u64> {
+/// The set bits, found by calling `next_set` repeatedly.
+priv fn walk(b: bitset.BitSet) -> Vec<u64> {
     let out: Vec<u64> = []
-    b.for_each_set { i => out.push(i) }
+    let at = b.next_set(0)
+    while at is .Some(i) {
+        out.push(i)
+        at = b.next_set(i + 1)
+    }
     out
 }
 
-test "set and clear report whether the bit changed" {
-    let b = bloodset.BitSet.new(65)
+/// The set bits, from `each_set`.
+priv fn each(b: bitset.BitSet) -> Vec<u64> {
+    let out: Vec<u64> = []
+    b.each_set { i => out.push(i) }
+    out
+}
+
+/// The next number from a xorshift generator.
+priv fn xorshift(mut state: u64) -> u64 {
+    state ^= state << 13
+    state ^= state >> 7
+    state ^= state << 17
+    state
+}
+
+/// `a` has 100 bits, the odd ones set. `b` has 200: every bit from 100 to 199, plus the even bits below 100,
+/// plus the odd ones too when `overlap` is set.
+priv fn pair(overlap: bool) -> (bitset.BitSet, bitset.BitSet) {
+    let a = bitset.BitSet.new(100)
+    let b = bitset.BitSet.new(200)
+    b.set_range(100, 200)
+    for half in 0..50 {
+        a.set(half * 2 + 1)
+        b.set(half * 2)
+        if overlap { b.set(half * 2 + 1) }
+    }
+    (a, b)
+}
+
+/// A bitset holding random bytes, as in Go's fuzz tests, and the indexes of its set bits. Its length is one
+/// past the last of them.
+priv fn drawn(mut random: std.Tape) -> (bitset.BitSet, Vec<u64>) {
+    let bytes = random.bytes(40)
+    let ones = [i for i in 0..bytes.len() * 8 if (bytes[i / 8].to_u64() >> (i % 8)) & 1 == 1]
+    (of(0, ones), ones)
+}
+
+test "TestBitSetIsClear, TestBitSetAndGet" {
+    let b = bitset.BitSet.new(1000)
+    for i in 0..1000 { assert !b.test(i) }
+    b.set(100)
+    assert b.test(100)
+}
+
+test "TestEmptyBitSet, TestZeroValueBitSet, TestBitSetNew, TestMustNew, TestBitSetHuge, TestCap" {
+    for (len, words) in [(0u64, 0u64), (1, 1), (16, 1), (64, 1), (65, 2), (512, 8), (513, 9)] {
+        let b = bitset.BitSet.new(len)
+        assert b.len() == len && b.words().len() == words && !b.test(0)
+    }
+    let huge = bitset.BitSet.new(std.u32.MAX.to_u64())
+    assert huge.len() == 4_294_967_295 && !huge.test(0)
+    assert bitset.cap() == std.u64.MAX
+}
+
+test "TestLen, TestLenIsNumberOfBitsNotBytes" {
+    assert bitset.BitSet.new(1000).len() == 1000
+    let b = bitset.BitSet.new(0)
+    assert b.len() == 0
+    b.set(0)
+    assert b.len() == 1
+    b.set(8)
+    assert b.len() == 9
+    b.set(1)
+    assert b.len() == 9
+}
+
+test "TestExpand" {
+    let b = bitset.BitSet.new(0)
+    for i in 0..1000 { b.set(i) }
+    assert b.len() == 1000 && b.count() == 1000
+}
+
+test "TestExtendOnBoundary, TestOutOfBoundsClose, TestOutOfBoundsLong" {
+    for (len, i) in [(32u64, 32u64), (65, 66), (64, 64), (64, 1000)] {
+        let b = bitset.BitSet.new(len)
+        b.set(i)
+        assert b.len() == i + 1
+        assert each(b) == [i]
+    }
+}
+
+test "TestTestTooLong, TestClearTooLong" {
+    let b = bitset.BitSet.new(0)
+    assert !b.test(1) && !b.test(std.u64.MAX)
+    b.clear(1)
+    b.clear(std.u64.MAX)
+    assert b.len() == 0
+}
+
+test "TestNextClear" {
+    assert of(1000, [0, 1]).next_clear(0) == .Some(2)
+
+    let b = bitset.BitSet.new(1000)
+    b.set_range(0, 66)
+    assert b.next_clear(0) == .Some(66)
+
+    let one_word = bitset.BitSet.new(1000)
+    one_word.set_range(0, 64)
+    one_word.clear(45)
+    one_word.clear(52)
+    assert one_word.next_clear(10) == .Some(45)
+
+    let two_words = bitset.BitSet.new(1000)
+    two_words.set_range(0, 128)
+    two_words.clear(73)
+    two_words.clear(99)
+    assert two_words.next_clear(10) == .Some(73)
+    assert two_words.next_clear(72) == .Some(73)
+    assert two_words.next_clear(73) == .Some(73)
+    assert two_words.next_clear(74) == .Some(99)
+
+    for len in [100u64, 128] {
+        let full = bitset.BitSet.new(len)
+        assert full.next_clear(0) == .Some(0)
+        full.set_range(0, len)
+        assert full.next_clear(0) is .None
+    }
+}
+
+test "TestNextSet, TestNextSetError" {
+    let many: Vec<u64> = [1, 65, 130, 190, 250, 300, 380, 420, 480, 511]
+    assert bitset.BitSet.new(0).next_set(1) is .None
+    assert of(512, [0]).next_set(0) == .Some(0)
+    assert of(512, [1, 5]).next_set(0) == .Some(1)
+
+    let b = of(512, many)
+    assert b.next_set(100) == .Some(130)
+    assert b.next_set(511) == .Some(511)
+    for i in [130u64, 190, 300, 420, 511] { b.clear(i) }
+    assert b.next_set(100) == .Some(250)
+    assert b.next_set(511) is .None
+}
+
+test "TestIterate, TestIter" {
+    let near: Vec<u64> = [0, 1, 2, 10, 2000]
+    assert walk(of(10_000, near)) == near
+    let far: Vec<u64> = [0, 3, 5, 6, 63, 64, 65, 127, 128, 1_000_000]
+    assert walk(of(1_000_001, far)) == far
+    assert each(of(1_000_001, far)) == far
+}
+
+test "TestIterEarlyStop" {
+    let got: Vec<u64> = []
+    let stopped = try {
+        of(100, [2, 7, 90]).each_set { i =>
+            got.push(i)
+            if got.len() == 2 { fail Stop {} }
+        }?
+        false
+    } catch {
+        Stop {} => true
+    }
+    assert stopped && got == [2, 7]
+}
+
+test "TestIterMatchesAppendTo" {
+    for percent in [0u64, 1, 50, 100] {
+        let b = bitset.BitSet.new(4096)
+        let want: Vec<u64> = []
+        for i in 0..4096 {
+            if (i * 2_654_435_761 >> 16) % 100 < percent {
+                b.set(i)
+                want.push(i)
+            }
+        }
+        assert each(b) == want
+        assert walk(b) == want
+    }
+}
+
+test "TestCount, TestCount2" {
+    let len: u64 = 64 * 4 + 11
+    for step in [1u64, 3] {
+        let b = bitset.BitSet.new(len)
+        let i: u64 = 0
+        while i < len {
+            assert b.count() == i / step
+            b.set(i)
+            i += step
+        }
+        assert b.count() == (len + step - 1) / step
+    }
+}
+
+test "TestEqual" {
+    let a = bitset.BitSet.new(100)
+    let c = bitset.BitSet.new(100)
+    assert a != bitset.BitSet.new(99)
+    assert a == c
+    a.set(99)
+    c.set(0)
+    assert a != c
+    c.set(99)
+    a.set(0)
+    assert a == c
+    assert bitset.BitSet.new(0) == bitset.BitSet.new(0)
+}
+
+test "TestUnion, TestIntersection, TestDifference, TestSymmetricDifference" {
+    let (a, b) = pair(false)
+    assert a.union(b).count() == 200 && a.union(b) == b.union(a)
+    assert a.union_cardinality(b) == 200 && b.union_cardinality(a) == 200
+    assert a.difference(b).count() == 50 && b.difference(a).count() == 150
+    assert a.difference_cardinality(b) == 50 && b.difference_cardinality(a) == 150
+
+    let (c, d) = pair(true)
+    assert c.intersection(d).count() == 50 && c.intersection(d) == d.intersection(c)
+    assert c.intersection(d).len() == 100
+    assert c.intersection_cardinality(d) == 50 && d.intersection_cardinality(c) == 50
+    assert c.symmetric_difference(d).count() == 150 && c.symmetric_difference(d) == d.symmetric_difference(c)
+    assert c.symmetric_difference_cardinality(d) == 150 && d.symmetric_difference_cardinality(c) == 150
+}
+
+test "TestEmptyUnionCardinality, and the same for Intersection, Difference and SymmetricDifference" {
+    let a = bitset.BitSet.new(0)
+    let b = bitset.BitSet.new(0)
+    assert a.union_cardinality(b) == 0 && a.intersection_cardinality(b) == 0
+    assert a.difference_cardinality(b) == 0 && a.symmetric_difference_cardinality(b) == 0
+}
+
+test "TestIsSuperSet" {
+    let sets = [
+        of(100, [1, 50, 99]),
+        of(200, [1, 50, 99]),
+        of(200, [1, 50, 99, 150]),
+        of(200, [1, 99, 150]),
+        of(0, []),
+        of(100, []),
+    ]
+    // Which sets each one contains, itself included. Sets 0 and 1 have the same bits, as do 4 and 5.
+    let contains: [Vec<u64>; 6] = [[0, 1, 4, 5], [0, 1, 4, 5], [0, 1, 2, 3, 4, 5], [3, 4, 5], [4, 5], [4, 5]]
+    for a in 0..6 {
+        for b in 0..6 {
+            let want = contains[a].contains(b)
+            assert sets[a].is_super_set(sets[b]) == want
+            assert sets[a].is_strict_super_set(sets[b]) == (want && !contains[b].contains(a))
+        }
+    }
+}
+
+test "TestInPlaceUnion" {
+    let (a, b) = pair(false)
+    let c = a.clone()
+    c.in_place_union(b)
+    let d = b.clone()
+    d.in_place_union(a)
+    assert c.count() == 200
+    assert c == d
+}
+
+test "TestInplaceIntersection" {
+    let (a, b) = pair(true)
+    let c = a.clone()
+    c.in_place_intersection(b)
+    let d = b.clone()
+    d.in_place_intersection(a)
+    assert c.count() == 50
+    assert c == d
+}
+
+test "TestInPlaceDifference" {
+    let (a, b) = pair(false)
+    let c = a.clone()
+    c.in_place_difference(b)
+    let d = b.clone()
+    d.in_place_difference(a)
+    assert c.count() == 50
+    assert d.count() == 150
+    assert c.len() == 100 && d.len() == 200
+}
+
+test "TestInPlaceDifferenceEmptyReceiver" {
+    let b = bitset.BitSet.new(0)
+    b.in_place_difference(of(100, [5]))
+    assert b.len() == 0 && b.count() == 0
+}
+
+test "TestInPlaceSymmetricDifference" {
+    let (a, b) = pair(true)
+    let c = a.clone()
+    c.in_place_symmetric_difference(b)
+    let d = b.clone()
+    d.in_place_symmetric_difference(a)
+    assert c.count() == 150
+    assert c == d
+}
+
+test "TestSetRange: grows, but not for an empty range" {
+    let b = bitset.BitSet.new(0)
+    b.set_range(4, 25)
+    assert b.len() == 25 && b.count() == 21
+    b.set_range(100, 100)
+    assert b.len() == 25 && b.count() == 21
+}
+
+test "TestSetRange: every range from zero" {
+    for len in 0..256 {
+        for end in 0..=len {
+            let b = bitset.BitSet.new(len)
+            b.set_range(0, end)
+            assert b.count() == end
+        }
+    }
+}
+
+test "TestSetRange: every sub-range of 256 bits, also cleared and counted" {
+    let wrong: u64 = 0
+    for start in 0..256 {
+        for end in start..=256 {
+            let filled = bitset.BitSet.new(256)
+            filled.set_range(start, end)
+            let holed = bitset.BitSet.new(256)
+            holed.set_range(0, 256)
+            holed.clear_range(start, end)
+            for i in 0..256 {
+                let inside = i >= start && i < end
+                if filled.test(i) != inside || holed.test(i) == inside { wrong += 1 }
+            }
+            if holed.ones_between(start, end) != 0 || filled.ones_between(start, end) != end - start { wrong += 1 }
+        }
+    }
+    assert wrong == 0
+}
+
+test "TestBitSetOnesBetween" {
+    assert of(64, [0, 1]).ones_between(5, 5) == 0
+    assert of(64, [0, 1]).ones_between(6, 5) == 0
+    assert of(64, [1, 2, 3]).ones_between(1, 3) == 2
+    assert of(64, [0, 1, 2, 3]).ones_between(0, 4) == 4
+    assert of(128, [63, 64, 65]).ones_between(63, 66) == 3
+    assert of(256, [0, 63, 64, 127, 128]).ones_between(0, 129) == 5
+    assert of(256, [0, 100, 200]).ones_between(0, 201) == 3
+    assert of(64, [1, 3]).ones_between(0, 128) == 2
+    assert of(64, [1, 3]).ones_between(100, 200) == 0
+}
+
+test "TestSetTo, TestFlip" {
+    let b = bitset.BitSet.new(1000)
+    b.set_to(100, true)
+    assert b.test(100)
+    b.set_to(100, false)
+    b.set_to(5000, false)
+    assert !b.test(100) && b.len() == 1000
+
+    let c = bitset.BitSet.new(0)
+    c.flip(11)
+    c.flip(7)
+    c.flip(7)
+    assert c.len() == 12 && each(c) == [11]
+}
+
+test "TestFlipRange" {
+    let b = of(0, [1, 3, 5, 7, 9, 11, 13, 15])
+    b.flip_range(4, 25)
+    assert b.len() == 25
+    b.flip_range(8, 24)
+    assert b.len() == 25 && each(b) == [1, 3, 4, 6, 9, 11, 13, 15, 24]
+    b.flip_range(30, 2)
+    assert b.len() == 25 && b.count() == 9
+    for len in 0..256 {
+        for end in 0..=len {
+            let c = bitset.BitSet.new(len)
+            c.flip_range(0, end)
+            assert c.count() == end
+        }
+    }
+}
+
+test "TestSetAll, TestClearAll, TestComplement" {
+    for len in [0u64, 1, 10, 63, 64, 65, 100, 640] {
+        let b = bitset.BitSet.new(len)
+        assert b.complement().count() == len
+        b.set_all()
+        assert b.count() == len && b.all()
+        b.clear_all()
+        assert b.none() && b.len() == len
+    }
+    assert of(50, [10, 20, 42]).complement().count() == 47
+}
+
+test "TestAll, TestNone, ExampleBitSet_Any" {
+    let empty = bitset.BitSet.new(0)
+    assert empty.all() && empty.none() && !empty.any()
+    let b = of(2, [0])
+    assert !b.all() && !b.none() && b.any()
+    b.set(1)
+    assert b.all()
+}
+
+test "TestShrink, TestShrinkOutOfBounds, TestShrinkMaxIndex" {
+    let b = of(0, [0, 1, 2, 3, 64])
+    b.compact()
+    assert each(b) == [0, 1, 2, 3, 64] && b.len() == 65
+    b.shrink(2)
+    assert each(b) == [0, 1, 2] && b.len() == 3
+    for i in [24u64, 1000, 2000, 3000] { b.set(i) }
+    b.shrink(3000)
+    assert b.words().len() == 47
+    b.shrink(2000)
+    assert b.words().len() == 32 && each(b) == [0, 1, 2, 24, 1000, 2000]
+    b.shrink(2001)
+    b.shrink(std.u64.MAX)
+    assert b.len() == 2001
+
+    let c = of(110, [80])
+    c.shrink(70)
+    assert c.none() && c.len() == 71
+}
+
+test "TestCompactNoBitsSet, TestCompactNoBitsSetShort" {
+    for (len, want) in [(1000u64, 64u64), (10, 10)] {
+        let b = bitset.BitSet.new(len)
+        b.compact()
+        assert b.len() == want && b.words().len() == 1
+    }
+}
+
+test "TestInsertAtWithSet, TestInsertAt" {
+    let b = of(0, [0, 1, 63, 64, 65])
+    b.insert_at(3)
+    assert each(b) == [0, 1, 64, 65, 66] && b.len() == 67
+    let c = of(0, [9])
+    c.insert_at(64)
+    assert each(c) == [9] && c.len() == 65
+
+    for (at, len) in [(0u64, 193u64), (62, 193), (63, 193), (70, 193), (192, 193), (250, 251)] {
+        let full = bitset.BitSet.new(192)
+        full.set_all()
+        full.insert_at(at)
+        assert full.len() == len && full.count() == 192 && !full.test(at)
+    }
+}
+
+test "TestDeleteWithBitStrings, TestDeleteWithBitSetInstance, TestDeleteAtOutOfBounds" {
+    for (at, want) in [(63u64, 0x6000000000000001u64), (0, 0x7000000000000000), (64, 0xe000000000000001)] {
+        let b = bitset.BitSet.from([0xe000000000000001])
+        b.delete_at(at)
+        assert b.words()[0] == want
+    }
+    let b = of(256, [0, 1, 126, 127, 128, 129, 170, 171, 200, 201, 202, 203, 255])
+    b.delete_at(127)
+    assert each(b) == [0, 1, 126, 127, 128, 169, 170, 199, 200, 201, 202, 254]
+}
+
+test "TestDeleteAtKeepsWordCount" {
+    for len in [1u64, 64, 65, 128, 129, 192, 256, 257] {
+        let b = of(len, [len - 1])
+        b.delete_at(0)
+        assert b.len() == len - 1 && b.words().len() == (len + 62) / 64
+        b.set_all()
+        assert b.all()
+        b.set(len - 1)
+        assert b.count() == len
+    }
+}
+
+test "TestShiftLeft, TestShiftRight, TestShiftRightFull, TestShiftEmptyBitSet" {
+    let data: Vec<u64> = [5, 28, 45, 63, 64, 72, 89, 560]
+    for by in [0u64, 1, 3, 16, 19, 20, 38, 40, 64, 70, 80, 89, 114, 242, 560, 561, 5000, std.u64.MAX] {
+        let right = of(200, data)
+        right.shift_right(by)
+        assert right.len() == 561
+        assert each(right) == [i - by for i in data if i >= by]
+        if by > 5000 { continue }
+        let left = of(200, data)
+        left.shift_left(by)
+        assert left.len() == 561 + by
+        assert each(left) == [i + by for i in data]
+    }
+    let empty = bitset.BitSet.new(100)
+    empty.shift_left(5)
+    empty.shift_right(5)
+    assert empty == bitset.BitSet.new(100)
+}
+
+test "TestShiftRightEquiv" {
+    let whole = of(200, [100])
+    whole.shift_right(64)
+    for by in [0u64, 1, 3, 7, 16, 31, 32, 33, 63, 64] {
+        let parts = of(200, [100])
+        parts.shift_right(by)
+        parts.shift_right(64 - by)
+        assert parts == whole
+    }
+}
+
+test "TestCopy, TestCopyUnaligned, TestCopyFull, TestCopyFullEmptySource, TestCopyFullReuseCapacity, TestExtendSetClearsStaleWords" {
+    let to = bitset.BitSet.new(20)
+    assert bitset.BitSet.new(10).copy_to(mut to) == 10
+    let short = bitset.BitSet.new(19)
+    assert of(32, [0, 3, 4, 16, 17, 29, 31]).copy_to(mut short) == 19
+    assert each(short) == [0, 3, 4, 16, 17] && short.count() == 5
+
+    let b = bitset.BitSet.new(128)
+    b.set_all()
+    bitset.BitSet.new(1).copy_full(mut b)
+    assert b == bitset.BitSet.new(1)
+    b.set(127)
+    assert b.count() == 1
+    bitset.BitSet.new(0).copy_full(mut b)
+    assert b == bitset.BitSet.new(0)
+
+    let shorter = bitset.BitSet.from([0, 0])
+    bitset.BitSet.from([0xff]).copy_full(mut shorter)
+    assert shorter.len() == 64 && shorter.words().len() == 1 && shorter.words()[0] == 0xff
+}
+
+test "TestExtendSetClearsCallerSpareCapacity" {
+    let words: Vec<u64> = [0, std.u64.MAX]
+    words.truncate(1)
+    let b = bitset.BitSet.from(words)
+    b.set(127)
+    assert each(b) == [127]
+}
+
+test "TestNextSetMany" {
+    let many: Vec<u64> = [1, 65, 130, 190, 250, 300, 380, 420, 480, 511]
+    let b = of(0, many)
+    let out: [u64; 12] = [0; 12]
+    assert b.next_set_many(0, mut out) == (511, 10)
+    for i in 0..10 { assert out[i] == many[i] }
+    assert b.next_set_many(195, mut out) == (511, 6) && out[0] == 250
+    assert b.next_set_many(512, mut out) == (0, 0)
+
+    let small: [u64; 5] = [0; 5]
+    assert of(0, [1, 2, 3, 4, 5, 6, 7]).next_set_many(0, mut small) == (5, 5)
+    assert of(0, [65, 66, 67, 68, 69, 70]).next_set_many(0, mut small) == (69, 5)
+    assert bitset.BitSet.new(2).next_set_many(0, mut small) == (0, 0)
+    let none: [u64; 0] = []
+    assert b.next_set_many(0, mut none) == (0, 0)
+}
+
+test "TestAppendTo, TestPanicAppendTo, TestAsSlice" {
+    let ones: Vec<u64> = [1, 42, 55, 258, 7211, 54666]
+    let b = of(0, ones)
+    let out: Vec<u64> = []
+    b.append_to(mut out)
+    assert out == ones
+    let slice: [u64; 6] = [0; 6]
+    assert b.as_slice(mut slice) == 6 && slice[5] == 54666
+    b.append_to(mut out)
+    assert out.len() == 12
+}
+
+test "TestPreviousSet, TestPreviousClear, TestPreviousClearEarlierWord" {
+    let b = of(128, [0, 2, 4, 120])
+    for (from, want) in [(0u64, 0u64), (1, 0), (3, 2), (100, 4), (120, 120), (121, 120), (1024, 120)] {
+        assert b.previous_set(from) == .Some(want)
+    }
+    assert b.previous_clear(0) is .None && b.previous_clear(1024) is .None
+    for (from, want) in [(1u64, 1u64), (2, 1), (4, 3), (100, 100), (120, 119)] {
+        assert b.previous_clear(from) == .Some(want)
+    }
+    b.clear_all()
+    assert b.previous_set(1024) is .None
+    b.set_all()
+    assert b.previous_clear(120) is .None
+    assert bitset.BitSet.from([~8u64, std.u64.MAX]).previous_clear(127) == .Some(3)
+}
+
+test "TestPreviousSetBeyondLength, TestPreviousClearBeyondLength" {
+    for len in [1u64, 10, 63, 64, 65, 127, 128] {
+        let b = of(len, [(len - 1) / 2])
+        for from in [len, len + 64, std.u64.MAX] {
+            assert bitset.BitSet.new(len).previous_set(from) is .None
+            assert b.previous_set(from) == .Some((len - 1) / 2)
+            assert b.previous_clear(from) is .None
+        }
+    }
+}
+
+test "TestWord, TestGetWord64AtBitExactBoundary" {
+    let b = bitset.BitSet.from([0x0bfd85fc01af96dd, 0x3fe212a7eae11414, 0x7aa412221245dee1, 0x557092c1711306d5])
+    for (at, want) in [
+        (0u64, 0x0bfd85fc01af96ddu64),
+        (128, 0x7aa412221245dee1),
+        (256, 0),
+        (63235235, 0),
+        (96, 0x1245dee13fe212a7),
+        (254, 1),
+        (4, 0x40bfd85fc01af96d),
+        (65, 0x9ff10953f5708a0a),
+    ] {
+        assert b.get_word64_at_bit(at) == want
+    }
+}
+
+test "TestFrom, TestSetBitsetFrom, TestIssue116, TestWords" {
+    let b = bitset.BitSet.from([2, 3, 5, 7, 11])
+    assert b.len() == 320 && b.words()[4] == 11
+    assert bitset.BitSet.from_with_length(320, [2, 3, 5, 7, 11, 0, 1]) == b
+    assert bitset.BitSet.from_with_length(3, [std.u64.MAX]).count() == 3
+    let c = of(5, [1])
+    c.set_bitset_from([2, 3, 5, 7, 11])
+    assert c == b
+    let words = c.words_mut()
+    words[0] = 1
+    assert c.test(0) && !c.test(1)
+}
+
+test "TestStringer, TestDumpAsBits" {
+    let b = bitset.BitSet.new(0)
+    assert "$b" == "{}"
+    b.set_range(0, 10)
+    assert "$b" == "{0,1,2,3,4,5,6,7,8,9}"
+    assert of(0, [10]).dump_as_bits() == "0000000000000000000000000000000000000000000000000000010000000000."
+}
+
+test "TestStringLong" {
+    let b = bitset.BitSet.new(0)
+    b.set_range(0, 262_145)
+    let text = "$b"
+    assert text.len() == 1_723_903 && text.ends_with(",262143,...}")
+}
+
+test "TestRankSelect, TestSelectOutOfRange, TestRankBoundaryIndices, TestRankBeyondLength" {
+    let b = of(1501, [2, 3, 5, 7, 11, 700, 1500])
+    assert b.rank(5) == 3 && b.rank(6) == 3 && b.rank(1500) == 7
+    assert b.select(0) == 2 && b.select(1) == 3 && b.select(2) == 5 && b.select(5) == 700
+    assert b.select(7) == 1501 && of(100, [10]).select(1) == 100
+
+    for len in [0u64, 1, 64, 65, 128, 129] {
+        let c = bitset.BitSet.new(len)
+        for i in 0..len {
+            if i % 3 == 0 || i == 64 || i == 127 || i == 128 { c.set(i) }
+        }
+        let want: u64 = 0
+        for i in 0..len {
+            if c.test(i) { want += 1 }
+            assert c.rank(i) == want
+        }
+        for i in [len, len + 1, 1000, std.u64.MAX - 1, std.u64.MAX] { assert c.rank(i) == want }
+    }
+}
+
+test "TestPopcntSlice, TestPopcntMaskSlice, TestPopcntAndSlice, TestPopcntOrSlice, TestPopcntXorSlice" {
+    let a = bitset.BitSet.from([2, 3, 5, 7, 11, 13, 17, 19, 23, 29])
+    let b = bitset.BitSet.from([31, 37, 41, 43, 47, 53, 59, 61, 67, 71])
+    assert a.count() == 27
+    assert a.difference_cardinality(b) == 9
+    assert a.intersection_cardinality(b) == 18
+    assert a.union_cardinality(b) == 50
+    assert a.symmetric_difference_cardinality(b) == 32
+}
+
+test "FuzzSetOperations" (seed: u64, mut random: std.Tape) {
+    let a = bitset.BitSet.new(random.pick(300))
+    let b = bitset.BitSet.new(random.pick(300))
+    for i in 0..a.len() { if random.bool() { a.set(i) } }
+    for i in 0..b.len() { if random.bool() { b.set(i) } }
+    let longer = std.num.max(a.len(), b.len())
+
+    let union = a.clone()
+    union.in_place_union(b)
+    let both = a.clone()
+    both.in_place_intersection(b)
+    let only_a = a.clone()
+    only_a.in_place_difference(b)
+    let one_side = a.clone()
+    one_side.in_place_symmetric_difference(b)
+    assert union.len() == longer && both.len() == longer && one_side.len() == longer
+    assert only_a.len() == a.len()
+
+    assert a.union(b) == union && a.difference(b) == only_a && a.symmetric_difference(b) == one_side
+    let short = a.intersection(b)
+    assert short.len() == std.num.min(a.len(), b.len())
+    assert a.union_cardinality(b) == union.count() && a.intersection_cardinality(b) == both.count()
+    assert a.difference_cardinality(b) == only_a.count()
+    assert a.symmetric_difference_cardinality(b) == one_side.count()
+
+    // Reading past `len` is allowed, so go a word beyond it to catch stray bits.
+    let ones: u64 = 0
+    for i in 0..longer + 64 {
+        assert union.test(i) == (a.test(i) || b.test(i))
+        assert both.test(i) == (a.test(i) && b.test(i)) && short.test(i) == both.test(i)
+        assert only_a.test(i) == (a.test(i) && !b.test(i))
+        assert one_side.test(i) == (a.test(i) != b.test(i))
+        if one_side.test(i) { ones += 1 }
+    }
+    assert one_side.count() == ones
+}
+
+test "FuzzBasicOps" (seed: u64, mut random: std.Tape) {
+    let first = random.pick(1000)
+    let second = random.pick(1000)
+    let value = random.bool()
+    let b = bitset.BitSet.new(0)
+    b.set(first)
+    assert b.test(first) && b.len() == first + 1
+    b.set_to(second, value)
+    assert b.test(second) == value
+    b.clear(first)
+    assert !b.test(first)
+    let before = b.test(second)
+    b.flip(second)
+    assert b.test(second) != before
+    assert first == second || !b.test(first)
+}
+
+test "FuzzRange" (seed: u64, mut random: std.Tape) {
+    let start = random.pick(1000)
+    let end = random.uint_span(start, 1000)
+    let b = bitset.BitSet.new(0)
+    b.flip_range(start, end)
+    assert each(b) == [i for i in start..end]
+    b.flip_range(start, end)
+    assert b.none()
+}
+
+test "FuzzNavigation" (seed: u64, mut random: std.Tape) {
+    let (b, _) = drawn(mut random)
+    let from = random.pick(b.len() + 70)
+    let next: [Option<u64>; 2] = [.None, .None]
+    let previous: [Option<u64>; 2] = [.None, .None]
+    for i in 0..b.len() {
+        let kind: u64 = if b.test(i) { 1 } else { 0 }
+        if i >= from && next[kind] is .None { next[kind] = .Some(i) }
+        if i <= from { previous[kind] = .Some(i) }
+    }
+    assert b.next_clear(from) == next[0] && b.next_set(from) == next[1]
+    assert b.previous_set(from) == previous[1]
+    // Unlike `previous_set`, this finds nothing from past the end.
+    assert b.previous_clear(from) == (if from < b.len() { previous[0] } else { .None })
+}
+
+test "FuzzShift" (seed: u64, mut random: std.Tape) {
+    let (b, ones) = drawn(mut random)
+    let by = random.pick(400)
+    let left = b.clone()
+    left.shift_left(by)
+    assert each(left) == [i + by for i in ones]
+    b.shift_right(by)
+    assert each(b) == [i - by for i in ones if i >= by]
+}
+
+test "FuzzModification" (seed: u64, mut random: std.Tape) {
+    let (b, ones) = drawn(mut random)
+    let at = random.pick(400)
+    let longer = b.clone()
+    longer.insert_at(at)
+    assert each(longer) == [if i < at { i } else { i + 1 } for i in ones]
+    assert longer.len() == std.num.max(b.len(), at) + 1
+    let len = b.len()
+    b.delete_at(at)
+    assert each(b) == [if i < at { i } else { i - 1 } for i in ones if i != at]
+    assert b.len() == (if at < len { len - 1 } else { len })
+}
+
+test "FuzzSelect" (seed: u64, mut random: std.Tape) {
+    let (b, ones) = drawn(mut random)
+    for n in 0..ones.len() { assert b.select(n) == ones[n] }
+    assert b.select(ones.len()) == b.len()
+}
+
+test "FuzzCopy" (seed: u64, mut random: std.Tape) {
+    let (b, ones) = drawn(mut random)
+    let other = b.clone()
+    assert other == b
+    if ones.len() > 0 {
+        other.clear(ones[0])
+        assert b.test(ones[0]) && other != b
+    }
+    b.copy_full(mut other)
+    assert other == b
+    let small = bitset.BitSet.new(10)
+    assert b.copy_to(mut small) == std.num.min(b.len(), 10)
+    assert small.len() == 10 && each(small) == [i for i in ones if i < 10]
+}
+
+test "FuzzCapacityAndGrowth" (seed: u64, mut random: std.Tape) {
+    let b = bitset.BitSet.new(random.pick(2000))
+    let ones: Vec<u64> = []
+    for step in 0..random.pick(20) {
+        let i = step * 256 + random.pick(256)
+        b.set(i)
+        ones.push(i)
+        assert b.len() > i
+    }
+    assert each(b) == ones && b.count() == ones.len()
+    b.compact()
+    assert each(b) == ones
+    let last = if ones.len() == 0 { 0 } else { ones[ones.len() - 1] }
+    assert b.words().len() == last / 64 + 1
+}
+
+test "FuzzIterationConsistency" (seed: u64, mut random: std.Tape) {
+    let (b, ones) = drawn(mut random)
+    assert walk(b) == ones && each(b) == ones
+    let appended: Vec<u64> = []
+    b.append_to(mut appended)
+    assert appended == ones
+    let slice: Vec<u64> = Vec.filled(ones.len(), 0)
+    assert b.as_slice(mut slice) == ones.len() && slice == ones
+
+    let batches: Vec<u64> = []
+    let batch: Vec<u64> = Vec.filled(random.uint_span(1, 80), 0)
+    let (last, n) = b.next_set_many(0, mut batch)
+    while n > 0 {
+        for i in 0..n { batches.push(batch[i]) }
+        assert last == batch[n - 1]
+        let (next_last, next_n) = b.next_set_many(last + 1, mut batch)
+        last = next_last
+        n = next_n
+    }
+    assert batches == ones
+}
+
+test "FuzzStringRepresentations" (seed: u64, mut random: std.Tape) {
+    let (b, ones) = drawn(mut random)
+    let listed = std.text.join([std.text.show(i) for i in ones], ",")
+    assert "$b" == "{$listed}"
+    let bits: Vec<u64> = []
+    let i = b.words().len() * 64
+    for c in b.dump_as_bits().chars() {
+        if c == '.' { continue }
+        i -= 1
+        if c == '1' { bits.push(i) }
+    }
+    bits.reverse()
+    assert i == 0 && bits == ones
+    let words = b.words()
+    assert each(bitset.BitSet.from(Vec.from_fn(words.len()) { w => words[w] })) == ones
+}
+
+test "FuzzSerialization" (seed: u64, mut random: std.Tape) {
+    let (b, _) = drawn(mut random)
+    for order in [bitset.ByteOrder.BigEndian, bitset.ByteOrder.LittleEndian] {
+        for base64 in [std.enc.Base64.Url, std.enc.Base64.Standard] {
+            let format = bitset.Format { order, base64 }
+            let c = bitset.BitSet.new(7)
+            c.unmarshal_json_with(b.marshal_json_with(format), format)?
+            assert c == b
+            let bytes = std.bytes.Bytes.new()
+            let wrote = b.write_to_with(mut bytes, format)
+            let input = std.bytes.Reader.new(bytes)
+            let d = bitset.BitSet.new(7)
+            assert d.read_from_with(mut input, format)? == wrote && d == b
+        }
+    }
+    let e = bitset.BitSet.new(7)
+    e.unmarshal_binary(b.marshal_binary())?
+    assert e == b
+}
+
+test "TestExtract, TestDeposit, TestPext, TestPdep" {
+    let mask = bitset.BitSet.from([0x66])
+    assert bitset.BitSet.from([0xda]).extract(mask).words()[0] == 9
+    assert bitset.BitSet.from([9]).deposit(mask).words()[0] == 0x42
+
+    let state: u64 = 88_172_645_463_325_252
+    for _ in 0..10_000 {
+        let word = xorshift(mut state)
+        let m = xorshift(mut state)
+        let packed: u64 = 0
+        let spread: u64 = 0
+        let at: u64 = 0
+        for i in 0..64 {
+            if (m >> i) & 1 == 1 {
+                packed |= ((word >> i) & 1) << at
+                spread |= ((word >> at) & 1) << i
+                at += 1
+            }
+        }
+        let one = bitset.BitSet.from([word])
+        let by = bitset.BitSet.from([m])
+        assert one.extract(by) == bitset.BitSet.from_with_length(at, [packed])
+        assert one.deposit(by) == bitset.BitSet.from([spread])
+    }
+}
+
+test "TestBitSetExtract, TestBitSetDeposit: random masks" (seed: u64, mut random: std.Tape) {
+    let len = random.uint_span(1, 300)
+    let from = bitset.BitSet.new(len)
+    let mask = bitset.BitSet.new(len)
+    for i in 0..len {
+        from.set_to(i, random.bool())
+        mask.set_to(i, random.bool())
+    }
+    let packed = from.extract(mask)
+    let at: u64 = 0
+    for i in 0..len {
+        if mask.test(i) {
+            assert packed.test(at) == from.test(i)
+            at += 1
+        }
+    }
+    assert packed.len() == at
+    assert packed.deposit(mask) == from.intersection(mask)
+}
+
+test "TestExtractToEdgeCases, TestDepositToEdgeCases, TestDepositToShortSource" {
+    let b = bitset.BitSet.from([0xda])
+    let out = bitset.BitSet.new(0)
+    b.extract_to(bitset.BitSet.new(0), mut out)
+    assert out.len() == 0
+    b.extract_to(bitset.BitSet.from([0x66, 1]), mut out)
+    assert out.len() == 5 && out.words()[0] == 9
+    // The second word's 64 bits start at bit 1, so only the last one crosses into the next word.
+    let crossing = bitset.BitSet.from([1, std.u64.MAX])
+    assert crossing.extract(crossing).count() == 65
+
+    let packed = bitset.BitSet.from([9])
+    let mask = bitset.BitSet.from([0x66, 0xf0])
+    let empty = bitset.BitSet.new(0)
+    packed.deposit_to(mask, mut empty)
+    assert empty.len() == 0
+    let one_word = bitset.BitSet.from([0x88])
+    packed.deposit_to(mask, mut one_word)
+    assert one_word.words()[0] == 0xca
+
+    let two_words = bitset.BitSet.from([0, 0])
+    bitset.BitSet.from([15]).deposit_to(bitset.BitSet.from([std.u64.MAX, 1]), mut two_words)
+    assert each(two_words) == [0, 1, 2, 3]
+}
+
+test "TestMarshalUnmarshalBinary, TestWriteTo, TestMarshalUnmarshalBinaryByLittleEndian: the bytes are Go's" {
+    let b = of(100, [10, 64, 99])
+    let big: [u8; 24] = [0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 8, 0, 0, 0, 1]
+    let little: [u8; 24] = [100, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 8, 0, 0, 0]
+    assert std.bytes.eq(b.marshal_binary(), big) && b.binary_storage_size() == 24
+    let c = bitset.BitSet.new(0)
+    c.unmarshal_binary(big)?
+    assert c == b
+
+    let format = bitset.Format { order: .LittleEndian }
+    let out = std.bytes.Bytes.new()
+    assert b.write_to_with(mut out, format) == 24 && std.bytes.eq(out, little)
+    out.push_str("12345678")
+    let input = std.bytes.Reader.new(out)
+    let d = of(500, [400])
+    assert d.read_from_with(mut input, format)? == 24
+    assert d == b && input.remaining() == 8
+}
+
+test "TestReadFromTruncatedStream, TestReadFromPartialPayloadIsConsumed, TestReadFromOversizedLength" {
+    let bytes = of(100, [10, 64, 99]).marshal_binary()
+    for len in 0..24 {
+        let b = of(10, [3])
+        let input = std.bytes.Reader.new(bytes[0..len])
+        assert (try b.read_from(mut input)) is .Err(.UnexpectedEnd)
+        assert input.is_empty()
+        assert b == (if len < 8 { of(10, [3]) } else { bitset.BitSet.new(0) })
+    }
+    for top in [0x40u8, 0x10, 0xff] {
+        let b = of(10, [3])
+        let huge: [u8; 8] = [top, 0, 0, 0, 0, 0, 0, 0]
+        assert (try b.unmarshal_binary(huge)) is .Err(.LengthOutOfRange)
+        assert b == of(10, [3])
+    }
+}
+
+test "TestReadFrom: Go's own gzipped bitsets" {
+    for (len, step, text) in [
+        (
+            9585u64,
+            97u64,
+            "H4sIAAAAAAAC/2IAA9VCCM3AyMDAwMSACVgYGBg4sIgLMDAwKGARd2BgYGjAFB41noDx6IAJajw64IAajw4UoMajg4ZR4/EaP5pQh1g+MDQyNjE1M7cABAAA//9W5OoOwAQAAA==",
+        ),
+        (1337, 42, "H4sIAAAAAAAC/2IAA1ZLBgYWEIPRAUQKgJkMcCZYisEBzkSSYkSTYqCxAYZGxiamZuYWgAAAAP//D0wyWbgAAAA="),
+    ] {
+        let bytes = std.compress.gzip.decompress(std.enc.base64_decode_vec(text, .Standard)?, 10_000)?
+        let input = std.bytes.Reader.new(bytes)
+        let b = bitset.BitSet.new(len)
+        let _ = b.read_from(mut input)?
+        assert b == of(len, [i for i in 0..len if i % step == 0])
+        // Go's inputs end with these eight bytes, which belong to whatever comes next.
+        assert input.remaining() == 8 && std.bytes.eq(bytes[bytes.len() - 8..bytes.len()], "12345678")
+    }
+    for text in ["H4sIAAAAAAAC/2IAA9VCCM3AyMDAwARmAQIAAP//vR3xdRkAAAA=", "H4sIAAAAAAAC/wEAAP//AAAAAAAAAAA="] {
+        let bytes = std.compress.gzip.decompress(std.enc.base64_decode_vec(text, .Standard)?, 10_000)?
+        let b = bitset.BitSet.new(1337)
+        assert (try b.unmarshal_binary(bytes)) is .Err(.UnexpectedEnd)
+    }
+}
+
+test "TestReadFromShortReaderDoesNotAllocatePayload" {
+    // Claims 8 MiB of words and has none.
+    let header: [u8; 8] = [0, 0, 0, 0, 4, 0, 0, 0]
+    let b = of(10, [1])
+    let before = std.perf.heap_bytes()
+    assert (try b.unmarshal_binary(header)) is .Err(.UnexpectedEnd)
+    assert std.perf.heap_bytes() - before < 1 << 20
+    assert b == bitset.BitSet.new(0)
+}
+
+test "TestReadFromDirtyLastWord" {
+    for len in [1u64, 10, 63, 64] {
+        let bytes: [u8; 16] = [255; 16]
+        for i in 0..7 { bytes[i] = 0 }
+        bytes[7] = len.to_u8()
+        let b = bitset.BitSet.new(0)
+        b.unmarshal_binary(bytes)?
+        assert b.len() == len && b.all()
+    }
+}
+
+test "TestMarshalUnmarshalJSON, TestMarshalUnmarshalJSONByStdEncoding: the text is Go's" {
+    let b = of(100, [10, 64, 99])
+    let text = "\"AAAAAAAAAGQAAAAAAAAEAAAAAAgAAAAB\""
+    assert b.marshal_json() == text && std.json.encode(b) == text
+    assert std.json.decode<bitset.BitSet>(text)? == b
+
+    let format = bitset.Format { order: .LittleEndian, base64: .Standard }
+    let other = "\"ZAAAAAAAAAAABAAAAAAAAAEAAAAIAAAA\""
+    assert b.marshal_json_with(format) == other
+    let c = bitset.BitSet.new(0)
+    c.unmarshal_json_with(other, format)?
+    assert c == b
+}
+
+test "TestUnmarshalJSONErrors, TestMarshalUnmarshalJSONWithTrailingData: base64 is as strict as Go's" {
+    let b = of(10, [3])
+    for text in [
+        "42",
+        "null",
+        "\"@invalid@\"",
+        "\"\"",
+        "\"AAAAAAAAAAEAAAAAAAAAAQ\"",
+        "\"AAAAAAAAAAEAAAAAAAAAAQ=\"",
+        "\"AAAAAAAAAAEAAAAAAAAAAQ=A\"",
+        "\"AAAAAAAAAAEAAAAAAAAAAQ==AAAA\"",
+        "\"AAAAAAAAAAEAAAAAAAAAAQ==\" x",
+    ] {
+        assert (try b.unmarshal_json(text)) is .Err
+        assert b == of(10, [3])
+    }
+    for text in [
+        "\"AAAAAAAAAAEAAAAAAAAAAQ==\"",
+        " \"AAAAAAAAAAEAAAAA\\nAAAAAR==\" ",
+        "\"AAAAAAAAAAEAAAAAAAAAAQAAAAAAAAAA\"",
+    ] {
+        b.set(9)
+        b.unmarshal_json(text)?
+        assert b == of(1, [0])
+    }
+}
+
+test "Go's examples print the same" {
+    let a = of(10, [1, 2, 3])
+    let b = of(10, [3, 4, 5])
+    assert "$a" == "{1,2,3}" && "${bitset.BitSet.from([5])}" == "{0,2}"
+    assert "${a.union(b)}" == "{1,2,3,4,5}" && "${a.intersection(b)}" == "{3}"
+    assert "${a.difference(b)}" == "{1,2}" && "${a.symmetric_difference(b)}" == "{1,2,4,5}"
+    assert "${of(8, [1, 3]).complement()}" == "{0,2,4,5,6,7}"
+    assert of(10, [0, 1, 2]).next_clear(0) == .Some(3) && a.is_super_set(of(10, [1, 3]))
+    a.clear(2)
+    assert "$a" == "{1,3}"
+    let c = of(0, [10, 11, 1000])
+    assert c.test(10) && !c.test(500) && c.count() == 3 && c.len() == 1001
+    let d = of(10, [1, 3, 5])
+    assert d.rank(0) == 0 && d.rank(3) == 2 && d.rank(9) == 3
+    assert d.select(0) == 1 && d.select(1) == 3 && d.select(2) == 5
+}
+
+test "set and clear change one bit" {
+    let b = bitset.BitSet.new(65)
     assert b.len() == 65
-    assert b.set(63) && b.set(64)
-    assert !b.set(64)
-    assert b.get(63) && b.get(64) && !b.get(62) && !b.get(0)
-    assert b.clear(63)
-    assert !b.clear(63)
-    assert !b.get(63) && b.get(64)
+    b.set(63)
+    b.set(64)
+    assert b.test(63) && b.test(64) && !b.test(62) && !b.test(0)
+    b.clear(63)
+    assert !b.test(63) && b.test(64)
 }
 
 test "ranges stop at both ends across word boundaries" {
-    let b = bloodset.BitSet.new(200)
+    let b = bitset.BitSet.new(200)
     b.set_range(63, 129)
-    assert !b.get(62) && b.get(63) && b.get(128) && !b.get(129)
-    assert b.count_ones() == 66
-    assert b.count_range(0, 64) == 1
-    assert b.count_range(64, 128) == 64
-    assert b.count_range(100, 100) == 0
+    assert !b.test(62) && b.test(63) && b.test(128) && !b.test(129)
+    assert b.count() == 66
+    assert b.ones_between(0, 64) == 1
+    assert b.ones_between(64, 128) == 64
+    assert b.ones_between(100, 100) == 0
     b.clear_range(64, 128)
-    assert ones(b) == [63, 128]
+    assert each(b) == [63, 128]
     b.set_range(5, 5)
-    assert b.count_ones() == 2
+    assert b.count() == 2
 }
 
 test "searches stop at the length, not at the end of the last word" {
-    let b = bloodset.BitSet.new(70)
+    let b = bitset.BitSet.new(70)
     assert b.next_set(0) is .None
     b.set_range(0, 70)
     assert b.next_clear(0) is .None
     assert b.next_set(69) == .Some(69)
     assert b.next_set(70) is .None
-    let _ = b.clear(66)
+    b.clear(66)
     assert b.next_clear(3) == .Some(66)
     assert b.next_clear(67) is .None
 }
 
 test "searches find a lone bit at any distance" {
     let len: u64 = 46 * 64 + 5
-    let empty = bloodset.BitSet.new(len)
-    let full = bloodset.BitSet.new(len)
+    let empty = bitset.BitSet.new(len)
+    let full = bitset.BitSet.new(len)
     full.set_range(0, len)
     assert empty.next_set(1) is .None && full.next_clear(1) is .None
     for w in 0..47 {
         let i = w * 64 + 4
-        let _ = empty.set(i)
-        let _ = full.clear(i)
+        empty.set(i)
+        full.clear(i)
         assert empty.next_set(1) == .Some(i)
         assert full.next_clear(1) == .Some(i)
-        let _ = empty.clear(i)
-        let _ = full.set(i)
+        empty.clear(i)
+        full.set(i)
     }
 }
 
 test "an empty bitset has nothing to find" {
-    let b = bloodset.BitSet.new(0)
-    assert b.len() == 0 && b.count_ones() == 0
+    let b = bitset.BitSet.new(0)
+    assert b.len() == 0 && b.count() == 0
     assert b.next_set(0) is .None && b.next_clear(0) is .None
     b.set_range(0, 0)
-    assert ones(b).is_empty()
+    assert each(b).is_empty()
 }
 
 test "equality compares the length as well as the bits" {
@@ -80,45 +1145,38 @@ test "equality compares the length as well as the bits" {
     assert of(65, [3]) != of(66, [3])
 }
 
-test "set operations combine matching bits" {
-    let a = of(130, [1, 64, 129])
-    let b = of(130, [1, 65, 129])
-    let union = a.clone()
-    union.union_with(b)
-    assert ones(union) == [1, 64, 65, 129]
-    let both = a.clone()
-    both.intersection_with(b)
-    assert ones(both) == [1, 129]
-    let only_a = a.clone()
-    only_a.difference_with(b)
-    assert ones(only_a) == [64]
-    let one_side = a.clone()
-    one_side.symmetric_difference_with(b)
-    assert ones(one_side) == [64, 65]
-}
-
-test "random edits match a vector of bools" (seed: u64, mut random: std.Tape) {
+test "FuzzRandomOperations: random edits match a vector of bools" (seed: u64, mut random: std.Tape) {
     // The model covers every index the edits can reach, and `len` tracks how far the bitset has grown.
     let reach: u64 = 1500
     let len = random.pick(reach)
-    let b = bloodset.BitSet.new(len)
+    let b = bitset.BitSet.new(len)
     let model: Vec<bool> = Vec.filled(reach, false)
     for _ in 0..random.pick(40) {
         let start = random.pick(reach)
         let end = random.uint_span(start, reach)
-        match random.pick(4) {
+        match random.pick(6) {
             0 => {
-                assert b.set(start) == !model[start]
+                b.set(start)
                 model[start] = true
                 len = std.num.max(len, start + 1)
             }
             1 => {
-                assert b.clear(start) == model[start]
+                b.clear(start)
                 model[start] = false
             }
             2 => {
                 b.set_range(start, end)
                 for i in start..end { model[i] = true }
+                if start < end { len = std.num.max(len, end) }
+            }
+            3 => {
+                b.flip(start)
+                model[start] = !model[start]
+                len = std.num.max(len, start + 1)
+            }
+            4 => {
+                b.flip_range(start, end)
+                for i in start..end { model[i] = !model[i] }
                 if start < end { len = std.num.max(len, end) }
             }
             _ => {
@@ -129,15 +1187,15 @@ test "random edits match a vector of bools" (seed: u64, mut random: std.Tape) {
     }
     assert b.len() == len
     let expected = [i for i in 0..reach if model[i]]
-    assert ones(b) == expected
-    assert b.count_ones() == expected.len()
+    assert each(b) == expected
+    assert b.count() == expected.len()
 
     let from = random.pick(reach)
     let to = random.uint_span(from, reach)
-    assert b.get(from) == model[from]
+    assert b.test(from) == model[from]
     let in_range: u64 = 0
     for i in from..to { if model[i] { in_range += 1 } }
-    assert b.count_range(from, to) == in_range
+    assert b.ones_between(from, to) == in_range
 
     let set: Option<u64> = .None
     let clear: Option<u64> = .None

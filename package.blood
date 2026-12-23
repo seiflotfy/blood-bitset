@@ -1,4 +1,4 @@
 Package {
-    name: "bloodset"
+    name: "blood-bitset"
     version: "0.1.0"
 }
