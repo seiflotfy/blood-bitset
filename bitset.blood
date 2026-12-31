@@ -1,14 +1,10 @@
-// Follows https://github.com/bits-and-blooms/bitset at ec8b6c0, function by function.
-// Copyright (c) 2014 the bitset authors. BSD license, see LICENSE-go-bitset.
+// Copyright (c) 2014 the bitset authors. BSD license, see LICENSE.
 namespace bitset
 
 /// A bitset that grows on demand, packed 64 bits to a word.
 ///
 /// Setting a bit at or past `len` extends `len` to just past it. Every bit past `len` reads as clear.
 /// The index decides how much memory that takes, about `i / 8` bytes, so check untrusted indexes first.
-///
-/// Functions have the names and results of Go's `bitset`, in snake case. `==` is `Equal`, `.clone()` is
-/// `Clone`, and `"$b"` is `String`.
 ///
 /// `words` is exactly as long as `bits` needs, and bits past `len` in the last word are always zero,
 /// so equality and counting can work on whole words.
@@ -124,7 +120,7 @@ pub fn BitSet.flip_range(mut b: BitSet, start: u64, end: u64) {
     b.words[last] ^= mask_to(end)
 }
 
-/// Clears every bit in `start..end`. Never grows. Go has no equivalent.
+/// Clears every bit in `start..end`. Never grows.
 pub fn BitSet.clear_range(mut b: BitSet, start: u64, end: u64) {
     let stop = std.num.min(end, b.bits)
     if start >= stop { return }
@@ -393,7 +389,7 @@ pub fn BitSet.union(b: BitSet, other: BitSet) -> BitSet {
     out
 }
 
-/// The bits set in both bitsets, at the shorter length. `in_place_intersection` gives the longer one, as in Go.
+/// The bits set in both bitsets, at the shorter length. `in_place_intersection` gives the longer one.
 pub fn BitSet.intersection(b: BitSet, other: BitSet) -> BitSet {
     if b.bits > other.bits { return other.intersection(b) }
     let out = b.clone()
@@ -453,7 +449,7 @@ pub fn BitSet.extract(b: BitSet, mask: BitSet) -> BitSet {
 }
 
 /// Packs the bits of `b` at the positions set in `mask` into the start of `dst`, growing it to hold them.
-/// Start with a clear `dst`: like Go, this ORs into some of its words and overwrites others.
+/// Start with a clear `dst`: this ORs into some of its words and overwrites others.
 pub fn BitSet.extract_to(b: BitSet, mask: BitSet, mut dst: BitSet) {
     if b.bits == 0 { return }
     let len = mask.count()
@@ -527,16 +523,15 @@ pub fn BitSet.dump_as_bits(b: BitSet) -> str {
 @derive(Copy, Eq, Show)
 pub enum ByteOrder { BigEndian, LittleEndian }
 
-/// How to write a bitset. Go sets these for the whole program, with `LittleEndian()` and
-/// `Base64StdEncoding()`. Here they go to the functions ending in `_with`, and the others use Go's defaults.
+/// How to write a bitset, for the functions ending in `_with`. The others use the defaults here.
 @derive(Copy)
 pub struct Format {
     pub order: ByteOrder = .BigEndian
-    /// For JSON only. `.Url` and `.Standard` are the two that Go can read.
+    /// For JSON only. bits-and-blooms/bitset can read `.Url` and `.Standard`, but no others.
     pub base64: std.enc.Base64 = .Url
 }
 
-/// Why `read_from` failed. Shown in text, it is Go's error message.
+/// Why `read_from` failed.
 @derive(Copy, Eq)
 pub enum ReadError {
     /// The input ended early.
@@ -557,7 +552,7 @@ impl std.Show for ReadError {
 /// The number of bytes `write_to` writes.
 pub fn BitSet.binary_storage_size(b: BitSet) -> u64 { 8 + 8 * b.words.len() }
 
-/// Adds the bitset to the end of `out` in Go's binary format and returns the number of bytes added. The
+/// Adds the bitset to the end of `out` in binary and returns the number of bytes added. The
 /// format is the length in bits, then the words, each as 8 bytes.
 pub fn BitSet.write_to(b: BitSet, mut out: std.bytes.Bytes) -> u64 { b.write_to_with(mut out, Format {}) }
 
@@ -588,7 +583,7 @@ pub fn BitSet.read_from(mut b: BitSet, mut input: std.bytes.Reader) -> u64 fails
 pub fn BitSet.read_from_with(mut b: BitSet, mut input: std.bytes.Reader, format: Format) -> u64 fails { ReadError } {
     let bits = read_word(mut input, format.order)?
     let len = words_for(bits)
-    // Go's limit, the most bytes it can allocate.
+    // 2^48 bytes is far more than memory could hold.
     if len > (1u64 << 48) / 8 { fail .LengthOutOfRange }
     b.words.clear()
     b.bits = 0
@@ -606,7 +601,7 @@ pub fn BitSet.read_from_with(mut b: BitSet, mut input: std.bytes.Reader, format:
     b.binary_storage_size()
 }
 
-/// The bitset in Go's binary format. See `write_to`.
+/// The bitset in binary. See `write_to` for the format.
 pub fn BitSet.marshal_binary(b: BitSet) -> Vec<u8> {
     let out = std.bytes.Bytes.new()
     let _ = b.write_to(mut out)
@@ -619,7 +614,7 @@ pub fn BitSet.unmarshal_binary(mut b: BitSet, bytes: [u8]) fails { ReadError } {
     let _ = b.read_from(mut input)?
 }
 
-/// The bitset as Go writes it in JSON: a string holding the binary format in base64. `std.json.encode`
+/// The bitset in JSON: a string holding the binary format in base64. `std.json.encode`
 /// gives the same text.
 pub fn BitSet.marshal_json(b: BitSet) -> str { b.marshal_json_with(Format {}) }
 
@@ -671,7 +666,7 @@ priv fn read_json(bytes: [u8], mut at: u64, format: Format) -> BitSet fails { st
     out
 }
 
-/// Decodes base64 by Go's rules: skips line breaks, needs the padding, and allows stray bits before it.
+/// Decodes base64: skips line breaks, needs the padding, and allows stray bits before it.
 priv fn decode_base64(text: [u8], alphabet: std.enc.Base64) -> Vec<u8> fails { std.Malformed } {
     let kept: Vec<u8> = Vec.with_capacity(text.len())
     for c in text { if c != '\n' && c != '\r' { kept.push(c) } }

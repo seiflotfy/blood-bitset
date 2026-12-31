@@ -1,8 +1,4 @@
-// Mostly ported from https://github.com/bits-and-blooms/bitset at ec8b6c0.
-// Copyright (c) 2014 the bitset authors. BSD license, see LICENSE-go-bitset.
-//
-// Sizes and densities match the Go benchmark each one names, and those that name none are our own. Random positions come from a
-// different generator, so those bitsets are alike but not identical.
+// Copyright (c) 2014 the bitset authors. BSD license, see LICENSE.
 namespace bitset.bitset_bench
 
 const LEMIRE_BITS: u64 = 100_000_001
@@ -127,7 +123,7 @@ priv fn ones_between(mut b: std.perf.Bencher, len: u64, percent: u64) -> u64 {
     acc
 }
 
-/// BenchmarkSet: one `set` at a random index.
+/// One `set` at a random index.
 pub fn bench_set(mut b: std.perf.Bencher) -> u64 {
     let map = bitset.BitSet.new(100_000)
     let state: u64 = 42
@@ -135,7 +131,7 @@ pub fn bench_set(mut b: std.perf.Bencher) -> u64 {
     map.count()
 }
 
-/// BenchmarkGetTest: one `test` at a random index of an empty bitset.
+/// One `test` at a random index of an empty bitset.
 pub fn bench_get_test(mut b: std.perf.Bencher) -> u64 {
     let map = bitset.BitSet.new(100_000)
     let state: u64 = 42
@@ -144,7 +140,6 @@ pub fn bench_get_test(mut b: std.perf.Bencher) -> u64 {
     hits
 }
 
-/// BenchmarkCount.
 pub fn bench_count(mut b: std.perf.Bencher) -> u64 {
     let map = every(100_000, 100)
     let acc: u64 = 0
@@ -152,16 +147,12 @@ pub fn bench_count(mut b: std.perf.Bencher) -> u64 {
     acc
 }
 
-/// BenchmarkIterate, BenchmarkNonInter.
 pub fn bench_iterate(mut b: std.perf.Bencher) -> u64 { walk(mut b, every(10_000, 3)) }
 
-/// BenchmarkIter.
 pub fn bench_iterate_each(mut b: std.perf.Bencher) -> u64 { each(mut b, every(10_000, 3)) }
 
-/// BenchmarkSparseIterate.
 pub fn bench_sparse_iterate(mut b: std.perf.Bencher) -> u64 { walk(mut b, every(100_000, 30)) }
 
-/// BenchmarkBitsetOps/Equal.
 pub fn bench_equal(mut b: std.perf.Bencher) -> u64 {
     let map = every(100_000, 100)
     let other = map.clone()
@@ -170,7 +161,7 @@ pub fn bench_equal(mut b: std.perf.Bencher) -> u64 {
     same
 }
 
-/// BenchmarkBitsetOps/NextSet: scans an empty bitset.
+/// Scans an empty bitset.
 pub fn bench_next_set_empty(mut b: std.perf.Bencher) -> u64 {
     let map = bitset.BitSet.new(100_000)
     let acc: u64 = 0
@@ -178,7 +169,7 @@ pub fn bench_next_set_empty(mut b: std.perf.Bencher) -> u64 {
     acc
 }
 
-/// BenchmarkBitsetOps/NextClear: scans a full bitset.
+/// Scans a full bitset.
 pub fn bench_next_clear_full(mut b: std.perf.Bencher) -> u64 {
     let map = bitset.BitSet.new(100_000).complement()
     let acc: u64 = 0
@@ -186,7 +177,6 @@ pub fn bench_next_clear_full(mut b: std.perf.Bencher) -> u64 {
     acc
 }
 
-/// BenchmarkBitsetOps/InPlaceUnion.
 pub fn bench_in_place_union(mut b: std.perf.Bencher) -> u64 {
     let map = every(100_000, 50)
     let other = every(100_000, 100)
@@ -194,7 +184,6 @@ pub fn bench_in_place_union(mut b: std.perf.Bencher) -> u64 {
     map.count()
 }
 
-/// BenchmarkBitsetOps/InPlaceDifference.
 pub fn bench_in_place_difference(mut b: std.perf.Bencher) -> u64 {
     let map = every(100_000, 50)
     let other = every(100_000, 100)
@@ -202,7 +191,6 @@ pub fn bench_in_place_difference(mut b: std.perf.Bencher) -> u64 {
     map.count()
 }
 
-/// BenchmarkBitsetOps/InPlaceIntersection.
 pub fn bench_in_place_intersection(mut b: std.perf.Bencher) -> u64 {
     let map = every(100_000, 50)
     let other = every(100_000, 100)
@@ -210,7 +198,6 @@ pub fn bench_in_place_intersection(mut b: std.perf.Bencher) -> u64 {
     map.count()
 }
 
-/// BenchmarkBitsetOps/InPlaceSymmetricDifference.
 pub fn bench_in_place_symmetric_difference(mut b: std.perf.Bencher) -> u64 {
     let map = every(100_000, 50)
     let other = every(100_000, 100)
@@ -218,7 +205,7 @@ pub fn bench_in_place_symmetric_difference(mut b: std.perf.Bencher) -> u64 {
     map.count()
 }
 
-/// BenchmarkSetExpand: one far `set` on an empty bitset.
+/// One far `set` on an empty bitset.
 pub fn bench_set_expand(mut b: std.perf.Bencher) -> u64 {
     let acc: u64 = 0
     while b.step() {
@@ -229,7 +216,7 @@ pub fn bench_set_expand(mut b: std.perf.Bencher) -> u64 {
     acc
 }
 
-/// BenchmarkLemireCreate: grows from empty to 100 million bits.
+/// Grows from empty to 100 million bits.
 pub fn bench_lemire_create(mut b: std.perf.Bencher) -> u64 {
     let acc: u64 = 0
     while b.step() {
@@ -244,7 +231,6 @@ pub fn bench_lemire_create(mut b: std.perf.Bencher) -> u64 {
     acc
 }
 
-/// BenchmarkLemireCount.
 pub fn bench_lemire_count(mut b: std.perf.Bencher) -> u64 {
     let map = every(LEMIRE_BITS, 100)
     let acc: u64 = 0
@@ -252,64 +238,50 @@ pub fn bench_lemire_count(mut b: std.perf.Bencher) -> u64 {
     acc
 }
 
-/// BenchmarkLemireIterate, BenchmarkLemireIterateb.
 pub fn bench_lemire_iterate(mut b: std.perf.Bencher) -> u64 { walk(mut b, every(LEMIRE_BITS, 100)) }
 
-/// BenchmarkLemireIterateManyb.
 pub fn bench_lemire_iterate_many(mut b: std.perf.Bencher) -> u64 { batches(mut b, every(LEMIRE_BITS, 100)) }
 
 /// The same bits as `bench_lemire_iterate`, through `each_set`.
 pub fn bench_lemire_iterate_each(mut b: std.perf.Bencher) -> u64 { each(mut b, every(LEMIRE_BITS, 100)) }
 
-/// BenchmarkFlorianUekermannIterateMany.
 pub fn bench_uekermann_small_many(mut b: std.perf.Bencher) -> u64 { batches(mut b, scattered(68 * 64, 281)) }
 
-/// BenchmarkFlorianUekermannIterateManyReg: 68 words, about one bit in 16 set.
+/// 68 words, about one bit in 16 set.
 pub fn bench_uekermann_small(mut b: std.perf.Bencher) -> u64 { walk(mut b, scattered(68 * 64, 281)) }
 
-/// BenchmarkFlorianUekermannIterateManyComp.
 pub fn bench_uekermann_small_each(mut b: std.perf.Bencher) -> u64 { each(mut b, scattered(68 * 64, 281)) }
 
-/// BenchmarkFlorianUekermannLowDensityIterateMany.
 pub fn bench_uekermann_low_many(mut b: std.perf.Bencher) -> u64 { batches(mut b, low_density()) }
 
-/// BenchmarkFlorianUekermannLowDensityIterateManyReg.
 pub fn bench_uekermann_low(mut b: std.perf.Bencher) -> u64 { walk(mut b, low_density()) }
 
-/// BenchmarkFlorianUekermannLowDensityIterateManyComp.
 pub fn bench_uekermann_low_each(mut b: std.perf.Bencher) -> u64 { each(mut b, low_density()) }
 
-/// BenchmarkFlorianUekermannMidDensityIterateMany.
 pub fn bench_uekermann_mid_many(mut b: std.perf.Bencher) -> u64 {
     batches(mut b, scattered(UEKERMANN_WORDS * 64, 3_000_000))
 }
 
-/// BenchmarkFlorianUekermannMidDensityIterateManyReg.
 pub fn bench_uekermann_mid(mut b: std.perf.Bencher) -> u64 {
     walk(mut b, scattered(UEKERMANN_WORDS * 64, 3_000_000))
 }
 
-/// BenchmarkFlorianUekermannMidDensityIterateManyComp.
 pub fn bench_uekermann_mid_each(mut b: std.perf.Bencher) -> u64 {
     each(mut b, scattered(UEKERMANN_WORDS * 64, 3_000_000))
 }
 
-/// BenchmarkFlorianUekermannMidStrongDensityIterateMany.
 pub fn bench_uekermann_strong_many(mut b: std.perf.Bencher) -> u64 {
     batches(mut b, scattered(UEKERMANN_WORDS * 64, 20_000_000))
 }
 
-/// BenchmarkFlorianUekermannMidStrongDensityIterateManyReg.
 pub fn bench_uekermann_strong(mut b: std.perf.Bencher) -> u64 {
     walk(mut b, scattered(UEKERMANN_WORDS * 64, 20_000_000))
 }
 
-/// BenchmarkFlorianUekermannMidStrongDensityIterateManyComp.
 pub fn bench_uekermann_strong_each(mut b: std.perf.Bencher) -> u64 {
     each(mut b, scattered(UEKERMANN_WORDS * 64, 20_000_000))
 }
 
-/// BenchmarkSetVsSetRange/Set.
 pub fn bench_5000_sets(mut b: std.perf.Bencher) -> u64 {
     let map = bitset.BitSet.new(100_000)
     while b.step() {
@@ -319,7 +291,6 @@ pub fn bench_5000_sets(mut b: std.perf.Bencher) -> u64 {
     map.count()
 }
 
-/// BenchmarkSetVsSetRange/SetRange.
 pub fn bench_5000_set_range(mut b: std.perf.Bencher) -> u64 {
     let map = bitset.BitSet.new(100_000)
     while b.step() {
@@ -329,95 +300,67 @@ pub fn bench_5000_set_range(mut b: std.perf.Bencher) -> u64 {
     map.count()
 }
 
-/// BenchmarkRank/Rank(1).
 pub fn bench_rank_1(mut b: std.perf.Bencher) -> u64 { rank(mut b, 1) }
 
-/// BenchmarkRank/Rank(20).
 pub fn bench_rank_20(mut b: std.perf.Bencher) -> u64 { rank(mut b, 20) }
 
-/// BenchmarkRank/Rank(50).
 pub fn bench_rank_50(mut b: std.perf.Bencher) -> u64 { rank(mut b, 50) }
 
-/// BenchmarkRank/Rank(100).
 pub fn bench_rank_100(mut b: std.perf.Bencher) -> u64 { rank(mut b, 100) }
 
-/// BenchmarkRank/Rank(200).
 pub fn bench_rank_200(mut b: std.perf.Bencher) -> u64 { rank(mut b, 200) }
 
-/// BenchmarkRank/Rank(500).
 pub fn bench_rank_500(mut b: std.perf.Bencher) -> u64 { rank(mut b, 500) }
 
-/// BenchmarkRank/Rank(1000).
 pub fn bench_rank_1000(mut b: std.perf.Bencher) -> u64 { rank(mut b, 1_000) }
 
-/// BenchmarkRank/Rank(10000).
 pub fn bench_rank_10000(mut b: std.perf.Bencher) -> u64 { rank(mut b, 10_000) }
 
-/// BenchmarkRank/Rank(20000).
 pub fn bench_rank_20000(mut b: std.perf.Bencher) -> u64 { rank(mut b, 20_000) }
 
-/// BenchmarkRank/Rank(50000).
 pub fn bench_rank_50000(mut b: std.perf.Bencher) -> u64 { rank(mut b, 50_000) }
 
-/// BenchmarkRank/Rank(100000).
 pub fn bench_rank_100000(mut b: std.perf.Bencher) -> u64 { rank(mut b, 100_000) }
 
-/// BenchmarkRank/Rank(200000).
 pub fn bench_rank_200000(mut b: std.perf.Bencher) -> u64 { rank(mut b, 200_000) }
 
-/// BenchmarkBitSetOnesBetween/size=64/density=0.1.
 pub fn bench_ones_between_64_density_10(mut b: std.perf.Bencher) -> u64 { ones_between(mut b, 64, 10) }
 
-/// BenchmarkBitSetOnesBetween/size=64/density=0.5.
 pub fn bench_ones_between_64_density_50(mut b: std.perf.Bencher) -> u64 { ones_between(mut b, 64, 50) }
 
-/// BenchmarkBitSetOnesBetween/size=64/density=0.9.
 pub fn bench_ones_between_64_density_90(mut b: std.perf.Bencher) -> u64 { ones_between(mut b, 64, 90) }
 
-/// BenchmarkBitSetOnesBetween/size=256/density=0.1.
 pub fn bench_ones_between_256_density_10(mut b: std.perf.Bencher) -> u64 { ones_between(mut b, 256, 10) }
 
-/// BenchmarkBitSetOnesBetween/size=256/density=0.5.
 pub fn bench_ones_between_256_density_50(mut b: std.perf.Bencher) -> u64 { ones_between(mut b, 256, 50) }
 
-/// BenchmarkBitSetOnesBetween/size=256/density=0.9.
 pub fn bench_ones_between_256_density_90(mut b: std.perf.Bencher) -> u64 { ones_between(mut b, 256, 90) }
 
-/// BenchmarkBitSetOnesBetween/size=1024/density=0.1.
 pub fn bench_ones_between_1024_density_10(mut b: std.perf.Bencher) -> u64 { ones_between(mut b, 1024, 10) }
 
-/// BenchmarkBitSetOnesBetween/size=1024/density=0.5.
 pub fn bench_ones_between_1024_density_50(mut b: std.perf.Bencher) -> u64 { ones_between(mut b, 1024, 50) }
 
-/// BenchmarkBitSetOnesBetween/size=1024/density=0.9.
 pub fn bench_ones_between_1024_density_90(mut b: std.perf.Bencher) -> u64 { ones_between(mut b, 1024, 90) }
 
-/// BenchmarkBitSetOnesBetween/size=4096/density=0.1.
 pub fn bench_ones_between_4096_density_10(mut b: std.perf.Bencher) -> u64 { ones_between(mut b, 4096, 10) }
 
-/// BenchmarkBitSetOnesBetween/size=4096/density=0.5.
 pub fn bench_ones_between_4096_density_50(mut b: std.perf.Bencher) -> u64 { ones_between(mut b, 4096, 50) }
 
-/// BenchmarkBitSetOnesBetween/size=4096/density=0.9.
 pub fn bench_ones_between_4096_density_90(mut b: std.perf.Bencher) -> u64 { ones_between(mut b, 4096, 90) }
 
-/// BenchmarkBitSetOnesBetween/size=16384/density=0.1.
 pub fn bench_ones_between_16384_density_10(mut b: std.perf.Bencher) -> u64 { ones_between(mut b, 16_384, 10) }
 
-/// BenchmarkBitSetOnesBetween/size=16384/density=0.5.
 pub fn bench_ones_between_16384_density_50(mut b: std.perf.Bencher) -> u64 { ones_between(mut b, 16_384, 50) }
 
-/// BenchmarkBitSetOnesBetween/size=16384/density=0.9.
 pub fn bench_ones_between_16384_density_90(mut b: std.perf.Bencher) -> u64 { ones_between(mut b, 16_384, 90) }
 
-/// BenchmarkBitsetOps/FlipRange.
 pub fn bench_flip_range(mut b: std.perf.Bencher) -> u64 {
     let map = every(100_000, 100)
     while b.step() { map.flip_range(0u64.black_box(), 100_000) }
     map.count()
 }
 
-/// BenchmarkBitsetOps/PreviousSet: scans an empty bitset.
+/// Scans an empty bitset.
 pub fn bench_previous_set_empty(mut b: std.perf.Bencher) -> u64 {
     let map = bitset.BitSet.new(100_000)
     let acc: u64 = 0
@@ -425,7 +368,7 @@ pub fn bench_previous_set_empty(mut b: std.perf.Bencher) -> u64 {
     acc
 }
 
-/// BenchmarkBitsetOps/PreviousClear: scans a full bitset.
+/// Scans a full bitset.
 pub fn bench_previous_clear_full(mut b: std.perf.Bencher) -> u64 {
     let map = bitset.BitSet.new(100_000).complement()
     let acc: u64 = 0
@@ -433,7 +376,6 @@ pub fn bench_previous_clear_full(mut b: std.perf.Bencher) -> u64 {
     acc
 }
 
-/// BenchmarkBitsetOps/DifferenceCardinality.
 pub fn bench_difference_cardinality(mut b: std.perf.Bencher) -> u64 {
     let map = every(100_000, 100)
     let empty = bitset.BitSet.new(100_000)
@@ -474,52 +416,36 @@ priv fn difference_cardinality(mut b: std.perf.Bencher, words: u64) -> u64 {
     acc
 }
 
-/// BenchmarkCardinalitySmall/Intersection/words=1.
 pub fn bench_intersection_cardinality_1(mut b: std.perf.Bencher) -> u64 { intersection_cardinality(mut b, 1) }
 
-/// BenchmarkCardinalitySmall/Union/words=1.
 pub fn bench_union_cardinality_1(mut b: std.perf.Bencher) -> u64 { union_cardinality(mut b, 1) }
 
-/// BenchmarkCardinalitySmall/SymmetricDifference/words=1.
 pub fn bench_symmetric_difference_cardinality_1(mut b: std.perf.Bencher) -> u64 { symmetric_difference_cardinality(mut b, 1) }
 
-/// BenchmarkCardinalitySmall/Difference/words=1.
 pub fn bench_difference_cardinality_1(mut b: std.perf.Bencher) -> u64 { difference_cardinality(mut b, 1) }
 
-/// BenchmarkCardinalitySmall/Intersection/words=4.
 pub fn bench_intersection_cardinality_4(mut b: std.perf.Bencher) -> u64 { intersection_cardinality(mut b, 4) }
 
-/// BenchmarkCardinalitySmall/Union/words=4.
 pub fn bench_union_cardinality_4(mut b: std.perf.Bencher) -> u64 { union_cardinality(mut b, 4) }
 
-/// BenchmarkCardinalitySmall/SymmetricDifference/words=4.
 pub fn bench_symmetric_difference_cardinality_4(mut b: std.perf.Bencher) -> u64 { symmetric_difference_cardinality(mut b, 4) }
 
-/// BenchmarkCardinalitySmall/Difference/words=4.
 pub fn bench_difference_cardinality_4(mut b: std.perf.Bencher) -> u64 { difference_cardinality(mut b, 4) }
 
-/// BenchmarkCardinalitySmall/Intersection/words=16.
 pub fn bench_intersection_cardinality_16(mut b: std.perf.Bencher) -> u64 { intersection_cardinality(mut b, 16) }
 
-/// BenchmarkCardinalitySmall/Union/words=16.
 pub fn bench_union_cardinality_16(mut b: std.perf.Bencher) -> u64 { union_cardinality(mut b, 16) }
 
-/// BenchmarkCardinalitySmall/SymmetricDifference/words=16.
 pub fn bench_symmetric_difference_cardinality_16(mut b: std.perf.Bencher) -> u64 { symmetric_difference_cardinality(mut b, 16) }
 
-/// BenchmarkCardinalitySmall/Difference/words=16.
 pub fn bench_difference_cardinality_16(mut b: std.perf.Bencher) -> u64 { difference_cardinality(mut b, 16) }
 
-/// BenchmarkCardinalitySmall/Intersection/words=1024.
 pub fn bench_intersection_cardinality_1024(mut b: std.perf.Bencher) -> u64 { intersection_cardinality(mut b, 1024) }
 
-/// BenchmarkCardinalitySmall/Union/words=1024.
 pub fn bench_union_cardinality_1024(mut b: std.perf.Bencher) -> u64 { union_cardinality(mut b, 1024) }
 
-/// BenchmarkCardinalitySmall/SymmetricDifference/words=1024.
 pub fn bench_symmetric_difference_cardinality_1024(mut b: std.perf.Bencher) -> u64 { symmetric_difference_cardinality(mut b, 1024) }
 
-/// BenchmarkCardinalitySmall/Difference/words=1024.
 pub fn bench_difference_cardinality_1024(mut b: std.perf.Bencher) -> u64 { difference_cardinality(mut b, 1024) }
 
 /// Whether one bitset contains another with the same random bits. Given `diff`, only one of them has that
@@ -547,202 +473,162 @@ priv fn super_set(
     yes
 }
 
-/// BenchmarkIsSuperSet/equal,_len=1.
 pub fn bench_super_set_equal_1(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 1, 50, .None, false, false)
 }
 
-/// BenchmarkIsSuperSet/equal,_len=1,_strict.
 pub fn bench_super_set_equal_1_strict(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 1, 50, .None, false, true)
 }
 
-/// BenchmarkIsSuperSet/equal,_len=10.
 pub fn bench_super_set_equal_10(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10, 50, .None, false, false)
 }
 
-/// BenchmarkIsSuperSet/equal,_len=10,_strict.
 pub fn bench_super_set_equal_10_strict(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10, 50, .None, false, true)
 }
 
-/// BenchmarkIsSuperSet/equal,_len=100.
 pub fn bench_super_set_equal_100(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 100, 50, .None, false, false)
 }
 
-/// BenchmarkIsSuperSet/equal,_len=100,_strict.
 pub fn bench_super_set_equal_100_strict(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 100, 50, .None, false, true)
 }
 
-/// BenchmarkIsSuperSet/equal,_len=1000.
 pub fn bench_super_set_equal_1000(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 1000, 50, .None, false, false)
 }
 
-/// BenchmarkIsSuperSet/equal,_len=1000,_strict.
 pub fn bench_super_set_equal_1000_strict(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 1000, 50, .None, false, true)
 }
 
-/// BenchmarkIsSuperSet/equal,_len=10000.
 pub fn bench_super_set_equal_10000(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 50, .None, false, false)
 }
 
-/// BenchmarkIsSuperSet/equal,_len=10000,_strict.
 pub fn bench_super_set_equal_10000_strict(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 50, .None, false, true)
 }
 
-/// BenchmarkIsSuperSet/equal,_len=100000.
 pub fn bench_super_set_equal_100000(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 100_000, 50, .None, false, false)
 }
 
-/// BenchmarkIsSuperSet/equal,_len=100000,_strict.
 pub fn bench_super_set_equal_100000_strict(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 100_000, 50, .None, false, true)
 }
 
-/// BenchmarkIsSuperSet/equal,_density=0.00.
 pub fn bench_super_set_equal_density_0(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 0, .None, false, false)
 }
 
-/// BenchmarkIsSuperSet/equal,_density=0.00,_strict.
 pub fn bench_super_set_equal_density_0_strict(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 0, .None, false, true)
 }
 
-/// BenchmarkIsSuperSet/equal,_density=0.05.
 pub fn bench_super_set_equal_density_5(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 5, .None, false, false)
 }
 
-/// BenchmarkIsSuperSet/equal,_density=0.05,_strict.
 pub fn bench_super_set_equal_density_5_strict(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 5, .None, false, true)
 }
 
-/// BenchmarkIsSuperSet/equal,_density=0.20.
 pub fn bench_super_set_equal_density_20(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 20, .None, false, false)
 }
 
-/// BenchmarkIsSuperSet/equal,_density=0.20,_strict.
 pub fn bench_super_set_equal_density_20_strict(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 20, .None, false, true)
 }
 
-/// BenchmarkIsSuperSet/equal,_density=0.80.
 pub fn bench_super_set_equal_density_80(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 80, .None, false, false)
 }
 
-/// BenchmarkIsSuperSet/equal,_density=0.80,_strict.
 pub fn bench_super_set_equal_density_80_strict(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 80, .None, false, true)
 }
 
-/// BenchmarkIsSuperSet/equal,_density=0.95.
 pub fn bench_super_set_equal_density_95(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 95, .None, false, false)
 }
 
-/// BenchmarkIsSuperSet/equal,_density=0.95,_strict.
 pub fn bench_super_set_equal_density_95_strict(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 95, .None, false, true)
 }
 
-/// BenchmarkIsSuperSet/equal,_density=1.00.
 pub fn bench_super_set_equal_density_100(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 100, .None, false, false)
 }
 
-/// BenchmarkIsSuperSet/equal,_density=1.00,_strict.
 pub fn bench_super_set_equal_density_100_strict(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 100, .None, false, true)
 }
 
-/// BenchmarkIsSuperSet/subset,_len=10000,_diff=0.
 pub fn bench_super_set_subset_diff_0(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 50, .Some(0), false, false)
 }
 
-/// BenchmarkIsSuperSet/subset,_len=10000,_diff=0,_strict.
 pub fn bench_super_set_subset_diff_0_strict(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 50, .Some(0), false, true)
 }
 
-/// BenchmarkIsSuperSet/subset,_len=10000,_diff=100.
 pub fn bench_super_set_subset_diff_100(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 50, .Some(100), false, false)
 }
 
-/// BenchmarkIsSuperSet/subset,_len=10000,_diff=100,_strict.
 pub fn bench_super_set_subset_diff_100_strict(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 50, .Some(100), false, true)
 }
 
-/// BenchmarkIsSuperSet/subset,_len=10000,_diff=1000.
 pub fn bench_super_set_subset_diff_1000(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 50, .Some(1000), false, false)
 }
 
-/// BenchmarkIsSuperSet/subset,_len=10000,_diff=1000,_strict.
 pub fn bench_super_set_subset_diff_1000_strict(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 50, .Some(1000), false, true)
 }
 
-/// BenchmarkIsSuperSet/subset,_len=10000,_diff=9999.
 pub fn bench_super_set_subset_diff_9999(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 50, .Some(9999), false, false)
 }
 
-/// BenchmarkIsSuperSet/subset,_len=10000,_diff=9999,_strict.
 pub fn bench_super_set_subset_diff_9999_strict(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 50, .Some(9999), false, true)
 }
 
-/// BenchmarkIsSuperSet/superset,_len=10000,_diff=0.
 pub fn bench_super_set_superset_diff_0(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 50, .Some(0), true, false)
 }
 
-/// BenchmarkIsSuperSet/superset,_len=10000,_diff=0,_strict.
 pub fn bench_super_set_superset_diff_0_strict(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 50, .Some(0), true, true)
 }
 
-/// BenchmarkIsSuperSet/superset,_len=10000,_diff=100.
 pub fn bench_super_set_superset_diff_100(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 50, .Some(100), true, false)
 }
 
-/// BenchmarkIsSuperSet/superset,_len=10000,_diff=100,_strict.
 pub fn bench_super_set_superset_diff_100_strict(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 50, .Some(100), true, true)
 }
 
-/// BenchmarkIsSuperSet/superset,_len=10000,_diff=1000.
 pub fn bench_super_set_superset_diff_1000(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 50, .Some(1000), true, false)
 }
 
-/// BenchmarkIsSuperSet/superset,_len=10000,_diff=1000,_strict.
 pub fn bench_super_set_superset_diff_1000_strict(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 50, .Some(1000), true, true)
 }
 
-/// BenchmarkIsSuperSet/superset,_len=10000,_diff=9999.
 pub fn bench_super_set_superset_diff_9999(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 50, .Some(9999), true, false)
 }
 
-/// BenchmarkIsSuperSet/superset,_len=10000,_diff=9999,_strict.
 pub fn bench_super_set_superset_diff_9999_strict(mut b: std.perf.Bencher) -> u64 {
     super_set(mut b, 10_000, 50, .Some(9999), true, true)
 }
@@ -773,40 +659,28 @@ priv fn deposit_to(mut b: std.perf.Bencher, len: u64) -> u64 {
     out.count()
 }
 
-/// BenchmarkBitSetExtractDeposit/size=64/fn=ExtractTo.
 pub fn bench_extract_to_64(mut b: std.perf.Bencher) -> u64 { extract_to(mut b, 64) }
 
-/// BenchmarkBitSetExtractDeposit/size=64/fn=DepositTo.
 pub fn bench_deposit_to_64(mut b: std.perf.Bencher) -> u64 { deposit_to(mut b, 64) }
 
-/// BenchmarkBitSetExtractDeposit/size=256/fn=ExtractTo.
 pub fn bench_extract_to_256(mut b: std.perf.Bencher) -> u64 { extract_to(mut b, 256) }
 
-/// BenchmarkBitSetExtractDeposit/size=256/fn=DepositTo.
 pub fn bench_deposit_to_256(mut b: std.perf.Bencher) -> u64 { deposit_to(mut b, 256) }
 
-/// BenchmarkBitSetExtractDeposit/size=1024/fn=ExtractTo.
 pub fn bench_extract_to_1024(mut b: std.perf.Bencher) -> u64 { extract_to(mut b, 1024) }
 
-/// BenchmarkBitSetExtractDeposit/size=1024/fn=DepositTo.
 pub fn bench_deposit_to_1024(mut b: std.perf.Bencher) -> u64 { deposit_to(mut b, 1024) }
 
-/// BenchmarkBitSetExtractDeposit/size=4096/fn=ExtractTo.
 pub fn bench_extract_to_4096(mut b: std.perf.Bencher) -> u64 { extract_to(mut b, 4096) }
 
-/// BenchmarkBitSetExtractDeposit/size=4096/fn=DepositTo.
 pub fn bench_deposit_to_4096(mut b: std.perf.Bencher) -> u64 { deposit_to(mut b, 4096) }
 
-/// BenchmarkBitSetExtractDeposit/size=16384/fn=ExtractTo.
 pub fn bench_extract_to_16384(mut b: std.perf.Bencher) -> u64 { extract_to(mut b, 16_384) }
 
-/// BenchmarkBitSetExtractDeposit/size=16384/fn=DepositTo.
 pub fn bench_deposit_to_16384(mut b: std.perf.Bencher) -> u64 { deposit_to(mut b, 16_384) }
 
-/// BenchmarkBitSetExtractDeposit/size=65536/fn=ExtractTo.
 pub fn bench_extract_to_65536(mut b: std.perf.Bencher) -> u64 { extract_to(mut b, 65_536) }
 
-/// BenchmarkBitSetExtractDeposit/size=65536/fn=DepositTo.
 pub fn bench_deposit_to_65536(mut b: std.perf.Bencher) -> u64 { deposit_to(mut b, 65_536) }
 
 /// `extract` or `deposit` of a single random word, a thousand of them in turn.
@@ -824,13 +698,12 @@ priv fn one_word(mut b: std.perf.Bencher, deposit: bool) -> u64 {
     acc
 }
 
-/// BenchmarkPEXT. Go times its private word function. This goes through `extract_to`, so it also counts the call.
+/// `extract_to` with one word.
 pub fn bench_pext(mut b: std.perf.Bencher) -> u64 { one_word(mut b, false) }
 
-/// BenchmarkPDEP, through `deposit_to`.
+/// `deposit_to` with one word.
 pub fn bench_pdep(mut b: std.perf.Bencher) -> u64 { one_word(mut b, true) }
 
-/// BenchmarkBitsetReadWrite.
 pub fn bench_read_write(mut b: std.perf.Bencher) -> u64 {
     let map = every(100_000, 100)
     let bytes = std.bytes.Bytes.new()
